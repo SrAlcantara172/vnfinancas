@@ -69,8 +69,8 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
       }
       if (kind === "bill") {
         const category = f.category || "Outros";
-        const isSub = category === "Assinaturas";
-        const installments = isSub ? 1 : z.coerce.number().int().min(1).max(120).parse(f.installments || 1);
+        const isRec = f.recurring === "on" || category === "Assinaturas";
+        const installments = isRec ? 1 : z.coerce.number().int().min(1).max(120).parse(f.installments || 1);
         const dueDate = f.due || `${month}-10`;
         const isPaid = f.paid === "on";
         const dueMonth = dueDate.slice(0, 7) || month;
@@ -82,7 +82,7 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
           due: dueDate,
           paid: isPaid,
           installments,
-          recurring: isSub,
+          recurring: isRec,
           paidMonths: isPaid ? { [dueMonth]: true } : {},
         });
       }
@@ -175,11 +175,11 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
               </select>
             </Field>
             <Field label="O que é / Descrição">
-              <input name="desc" className="vn-input" placeholder={isBillSubscription ? "Netflix / Internet" : "Empréstimo pessoal"} />
+              <input name="desc" className="vn-input" placeholder={billMonthly || isBillSubscription ? "Compras / Internet" : "Empréstimo pessoal"} />
             </Field>
-            {isBillSubscription ? (
+            {billMonthly || isBillSubscription ? (
               <Field label={`Valor mensal (${sym})`}>
-                <input name="amount" type="number" step="0.01" className="vn-input" />
+                <input name="amount" type="number" step="0.01" className="vn-input" placeholder="500.00" />
               </Field>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -191,10 +191,20 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
                 </Field>
               </div>
             )}
-            <Field label={isBillSubscription ? "Início / dia de cobrança" : "Data da 1ª fatura / vencimento"}>
+            <Field label={billMonthly || isBillSubscription ? "Início / dia de cobrança" : "Data da 1ª fatura / vencimento"}>
               <input name="due" type="date" defaultValue={`${month}-10`} className="vn-input" />
             </Field>
-            {isBillSubscription && <p className="mb-3 text-xs text-muted-foreground">Assinaturas ficam ativas todos os meses até você excluir.</p>}
+            <label className="mb-3 flex items-center gap-2 text-sm">
+              <input
+                name="recurring"
+                type="checkbox"
+                checked={billMonthly || isBillSubscription}
+                disabled={isBillSubscription}
+                onChange={(e) => setBillMonthly(e.target.checked)}
+                className="accent-primary"
+              />
+              Repetir todo mês (mensal)
+            </label>
             <label className="mb-3 flex items-center gap-2 text-sm">
               <input name="paid" type="checkbox" className="accent-[var(--success)]" /> Já está paga
             </label>

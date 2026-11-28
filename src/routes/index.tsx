@@ -4,7 +4,23 @@ import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis
 import type { ReactNode } from "react";
 import { Shell, MonthBar } from "@/components/vn/shell";
 import { CardBox, Empty } from "@/components/vn/ui";
-import { actions, addMonths, billInstallmentNum, brl, installmentIn, invoicePending, isBillPaid, isInvoicePaid, isMealCard, mealAvailableInMonth, monthDiff, monthLabel, summary, usedLimit, useVn } from "@/lib/vn-store";
+import {
+  actions,
+  addMonths,
+  billInstallmentNum,
+  brl,
+  installmentIn,
+  invoicePending,
+  isBillPaid,
+  isInvoicePaid,
+  isMealCard,
+  mealAvailableInMonth,
+  monthDiff,
+  monthLabel,
+  summary,
+  usedLimit,
+  useVn,
+} from "@/lib/vn-store";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -168,19 +184,32 @@ function Overview() {
     };
   });
 
-  const future = data.purchases
-    .filter((p) => !isMealCard(data, p.cardId))
-    .flatMap((p) => {
-      if (p.recurring) return [{ p, m: addMonths(month, 1), v: p.amount }];
-      return Array.from({ length: p.installments }, (_, i) => ({
-        p,
+  // Parcelas futuras + assinaturas recorrentes no cartão nos próximos meses
+  const futureInstallments = data.purchases
+    .filter((p) => !isMealCard(data, p.cardId) && !p.recurring)
+    .flatMap((p) =>
+      Array.from({ length: p.installments }, (_, i) => ({
         m: addMonths(p.month, i),
         v: p.amount / p.installments,
-      })).filter((x) => monthDiff(month, x.m) > 0);
-    });
-  const futureTotal = future.reduce((a, x) => a + x.v, 0);
+      })).filter((x) => monthDiff(month, x.m) > 0),
+    );
+
+  const cardSubscriptions = data.purchases.filter((p) => !isMealCard(data, p.cardId) && p.recurring);
+  const futureSubsPerMonth = cardSubscriptions.reduce((acc, p) => acc + p.amount, 0);
+  const horizonMonths = Array.from({ length: 6 }, (_, idx) => addMonths(month, idx + 1));
+
   const byMonth: Record<string, number> = {};
-  future.forEach((x) => (byMonth[x.m] = (byMonth[x.m] ?? 0) + x.v));
+  futureInstallments.forEach((x) => {
+    byMonth[x.m] = (byMonth[x.m] ?? 0) + x.v;
+  });
+  if (futureSubsPerMonth > 0) {
+    horizonMonths.forEach((m) => {
+      byMonth[m] = (byMonth[m] ?? 0) + futureSubsPerMonth;
+    });
+  }
+
+  const installmentsFutureTotal = futureInstallments.reduce((a, x) => a + x.v, 0);
+  const futureTotal = installmentsFutureTotal + futureSubsPerMonth * horizonMonths.length;
 
   const now = new Date();
   now.setHours(0, 0, 0, 0);
@@ -223,7 +252,15 @@ function Overview() {
   const expMood = expensesMood(s.pendingTotal, s.expenses, hasOverdue);
   const activeWishes = data.wishes.filter((w) => !w.completed);
   const tip = {
-    contentStyle: { background: "var(--card)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12 },
+    contentStyle: {
+      background: "var(--card)",
+      border: "1px solid var(--border)",
+      borderRadius: 8,
+      fontSize: 12,
+      color: "var(--foreground)",
+    },
+    labelStyle: { color: "var(--foreground)", fontWeight: 600 },
+    itemStyle: { color: "var(--foreground)" },
     formatter: (v: number) => brl(v, hide),
   };
 
@@ -437,10 +474,14 @@ function Overview() {
           )}
         </CardBox>
 
-        <CardBox title="Compromissos futuros" sub="Parcelas nos próximos meses" icon={<CalendarClock className="h-4 w-4" />}>
+        <CardBox
+          title="Compromissos futuros"
+          sub={futureSubsPerMonth > 0 ? `Parcelas + assinaturas (${brl(futureSubsPerMonth, hide)}/mês)` : "Parcelas nos próximos meses"}
+          icon={<CalendarClock className="h-4 w-4" />}
+        >
           <p className="tabular-nums mb-3 text-2xl font-semibold">{brl(futureTotal, hide)}</p>
           {futureTotal === 0 ? (
-            <Empty>Nenhuma parcela futura. Compras parceladas aparecem aqui.</Empty>
+            <Empty>Nenhum compromisso futuro. Parcelas e assinaturas no cartão aparecem aqui.</Empty>
           ) : (
             <ul className="space-y-1.5 text-sm">
               {Object.entries(byMonth).sort().slice(0, 5).map(([m, v]) => (
