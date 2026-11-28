@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeftRight, CalendarClock, CalendarDays, CheckCircle2, CreditCard, Receipt, TrendingUp, Wallet, PiggyBank, Utensils } from "lucide-react";
+import { ArrowLeftRight, CalendarClock, CalendarDays, CheckCircle2, CreditCard, Gift, PiggyBank, Receipt, TrendingUp, Utensils, Wallet } from "lucide-react";
 import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { ReactNode } from "react";
 import { Shell, MonthBar } from "@/components/vn/shell";
@@ -16,12 +16,12 @@ export const Route = createFileRoute("/")({
   component: () => <Shell title="Visão geral"><Overview /></Shell>,
 });
 
-const COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "oklch(0.6 0.15 300)", "oklch(0.7 0.12 200)", "oklch(0.55 0.1 120)", "oklch(0.65 0.14 40)"];
+const COLORS = ["#22C55E", "#F59E0B", "#38BDF8", "var(--chart-4)", "var(--chart-5)", "oklch(0.6 0.15 300)", "oklch(0.7 0.12 200)", "oklch(0.55 0.1 120)", "oklch(0.65 0.14 40)"];
 
 function freeMood(free: number, income: number) {
   if (free < 0) {
     return {
-      text: "Opa, passou da conta este mês — melhor segurar os gastos.",
+      text: "Saldo no vermelho este mês — segura as pontas que no fim dá tudo certo: nada quebrado, nada faltando, nada fora do lugar.",
       tone: "text-destructive",
     };
   }
@@ -64,27 +64,54 @@ function expensesMood(pending: number, total: number, hasOverdue: boolean) {
 
 function Stat({ label, value, hint, linkTo, linkLabel, icon, tone = "" }: { label: string; value: string; hint: ReactNode; linkTo?: string; linkLabel?: string; icon: ReactNode; tone?: string }) {
   return (
-    <div className="vn-card p-4">
-      <div className="mb-3 flex items-center justify-between text-xs text-muted-foreground">
-        <span>{label}</span>
-        <div className="flex items-center gap-2">
-          {linkTo && linkLabel && <Link to={linkTo} className="text-primary hover:underline">{linkLabel}</Link>}
-          <span className="grid h-7 w-7 place-items-center rounded-md border border-border">{icon}</span>
+    <div className="vn-card flex flex-col justify-between p-4 transition-all duration-200">
+      <div className="mb-3 flex items-start justify-between gap-2 text-xs text-muted-foreground">
+        <span className="min-w-0 leading-snug">{label}</span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {linkTo && linkLabel && (
+            <Link to={linkTo} className="whitespace-nowrap font-medium text-primary hover:underline">
+              {linkLabel}
+            </Link>
+          )}
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md border border-border">{icon}</span>
         </div>
       </div>
-      <p className={`text-xl font-semibold tracking-tight ${tone}`}>{value}</p>
-      <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+      <div>
+        <p className={`tabular-nums text-lg font-semibold tracking-tight sm:text-xl ${tone}`}>{value}</p>
+        <div className="mt-1 text-xs text-muted-foreground">{hint}</div>
+      </div>
+    </div>
+  );
+}
+
+function OverviewSkeleton() {
+  return (
+    <div className="animate-pulse space-y-4">
+      <div className="h-36 rounded-2xl border border-border bg-card/60" />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="h-28 rounded-xl border border-border bg-card/60" />
+        <div className="h-28 rounded-xl border border-border bg-card/60" />
+        <div className="h-28 rounded-xl border border-border bg-card/60" />
+        <div className="h-28 rounded-xl border border-border bg-card/60" />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="h-56 rounded-xl border border-border bg-card/60" />
+        <div className="h-56 rounded-xl border border-border bg-card/60" />
+      </div>
     </div>
   );
 }
 
 function Overview() {
-  const { user, data, month, hide } = useVn();
+  const { user, data, month, hide, loadingData } = useVn();
   const s = summary(data, month);
   const h = new Date().getHours();
   const greet = h < 12 ? "Bom dia" : h < 18 ? "Boa tarde" : "Boa noite";
 
-  // gráfico geral por categoria: contas/empréstimos/assinaturas + cartões de crédito + transferências
+  if (loadingData && data.incomes.length === 0 && data.bills.length === 0 && data.cards.length === 0) {
+    return <OverviewSkeleton />;
+  }
+
   const cats: Record<string, number> = {};
   data.bills
     .filter((b) => billInstallmentNum(b, month) > 0)
@@ -111,9 +138,12 @@ function Overview() {
     .map(([name, value]) => ({ name, value }))
     .sort((a, b) => b.value - a.value);
 
-  const bars = Array.from({ length: 6 }, (_, i) => { const m = addMonths(month, i - 5); const x = summary(data, m); return { name: monthLabel(m).slice(0, 3), Renda: x.income, Despesas: x.expenses + x.transfersTotal }; });
+  const bars = Array.from({ length: 6 }, (_, i) => {
+    const m = addMonths(month, i - 5);
+    const x = summary(data, m);
+    return { name: monthLabel(m).slice(0, 3), Renda: x.income, Despesas: x.expenses + x.transfersTotal };
+  });
 
-  // compromissos futuros
   const future = data.purchases
     .filter((p) => !isMealCard(data, p.cardId))
     .flatMap((p) => {
@@ -124,7 +154,6 @@ function Overview() {
   const byMonth: Record<string, number> = {};
   future.forEach((x) => (byMonth[x.m] = (byMonth[x.m] ?? 0) + x.v));
 
-  // vencimentos nos próximos 7 dias (apenas do mês selecionado e ainda não pagos)
   const now = new Date(); now.setHours(0, 0, 0, 0);
   const lim = new Date(now); lim.setDate(lim.getDate() + 7);
   const inRange = (d: Date) => d >= now && d <= lim;
@@ -155,9 +184,12 @@ function Overview() {
   });
   const hasOverdue = hasOverdueBill || hasOverdueCard;
 
-  const forecast = s.income - s.expenses - s.transfersTotal;
+  const totalOut = s.expenses + s.transfersTotal;
+  const committedPct = s.income > 0 ? Math.min(100, Math.round((totalOut / s.income) * 100)) : (totalOut > 0 ? 100 : 0);
+  const forecast = s.income - totalOut;
   const mood = freeMood(s.free, s.income);
   const expMood = expensesMood(s.pendingTotal, s.expenses, hasOverdue);
+  const activeWishes = data.wishes.filter((w) => !w.completed);
   const tip = { contentStyle: { background: "var(--card)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12 }, formatter: (v: number) => brl(v, hide) };
 
   return (
@@ -171,71 +203,145 @@ function Overview() {
         <MonthBar />
       </div>
 
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Salário / Renda do mês" value={brl(s.income, hide)} hint="Entradas registradas" linkTo="/rendas" linkLabel="Ver rendas" icon={<Wallet className="h-3.5 w-3.5" />} tone="text-success" />
+      {/* Cartão Hero de Saldo Livre */}
+      <div
+        className="mb-4 rounded-2xl border border-white/10 p-5 sm:p-6 transition-all duration-200"
+        style={{
+          background:
+            s.free < 0
+              ? "radial-gradient(90% 120% at 100% 0%, rgba(239, 68, 68, 0.14) 0%, rgba(15, 23, 42, 0.65) 60%, var(--card) 100%)"
+              : "radial-gradient(90% 120% at 100% 0%, rgba(56, 189, 248, 0.16) 0%, rgba(34, 197, 94, 0.10) 42%, var(--card) 100%)",
+        }}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              <PiggyBank className="h-4 w-4 text-primary" />
+              <span>Saldo livre a gastar</span>
+            </div>
+            <p className={`tabular-nums mt-2 text-3xl font-bold tracking-tight sm:text-4xl ${s.free < 0 ? "text-destructive" : "text-foreground"}`}>
+              {brl(s.free, hide)}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">Renda − despesas − transferências</p>
+          </div>
+          <div className="w-full sm:w-56">
+            <div className="mb-1.5 flex items-center justify-between text-xs">
+              <span className="text-muted-foreground">Renda comprometida</span>
+              <span className={`tabular-nums font-semibold ${committedPct >= 90 ? "text-destructive" : committedPct >= 75 ? "text-warning" : "text-success"}`}>
+                {committedPct}%
+              </span>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-background/80">
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${committedPct}%`,
+                  background: committedPct >= 90 ? "#EF4444" : "linear-gradient(90deg, #22C55E 0%, #F59E0B 65%, #38BDF8 100%)",
+                }}
+              />
+            </div>
+          </div>
+        </div>
+        <p className={`mt-4 border-t border-white/10 pt-3 text-xs font-medium sm:text-sm ${mood.tone}`}>
+          {mood.text}
+        </p>
+      </div>
+
+      {/* 4 Cards Secundários */}
+      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat
-          label="Saldo livre a gastar"
-          value={brl(s.free, hide)}
-          hint={<><span className="block">Renda − despesas − transf.</span><span className={`mt-1 block font-medium ${mood.tone}`}>{mood.text}</span></>}
-          icon={<PiggyBank className="h-3.5 w-3.5" />}
-          tone={s.free < 0 ? "text-destructive" : "text-primary"}
+          label="Salário / Renda do mês"
+          value={brl(s.income, hide)}
+          hint="Entradas registradas"
+          linkTo="/rendas"
+          linkLabel="Ver rendas"
+          icon={<Wallet className="h-3.5 w-3.5" />}
+          tone="text-success"
         />
         <Stat
           label="Despesas do mês"
           value={brl(s.expenses, hide)}
-          hint={<><span className="block">Pendente {brl(s.pendingTotal, hide)}</span><span className={`mt-1 block font-medium ${expMood.tone}`}>{expMood.text}</span></>}
+          hint={
+            <>
+              <span className="tabular-nums block">Pendente {brl(s.pendingTotal, hide)}</span>
+              <span className={`mt-1 block font-medium ${expMood.tone}`}>{expMood.text}</span>
+            </>
+          }
           linkTo="/contas"
           linkLabel="Ver contas"
           icon={<Receipt className="h-3.5 w-3.5" />}
           tone="text-warning"
         />
-        <Stat label="Transferências / Pessoas" value={brl(s.transfersTotal, hide)} hint={`${s.transfersCount} transferência(s)`} linkTo="/transferencias" linkLabel="Ver transferências" icon={<ArrowLeftRight className="h-3.5 w-3.5" />} />
+        <Stat
+          label="Cofrinho"
+          value={brl(s.piggyTotal, hide)}
+          hint={`${data.investments.length} aplicação(ões) guardada(s)`}
+          linkTo="/investimentos"
+          linkLabel="Ver investimentos"
+          icon={<PiggyBank className="h-3.5 w-3.5 text-success" />}
+          tone="text-success"
+        />
+        <Stat
+          label="Transferências / Pessoas"
+          value={brl(s.transfersTotal, hide)}
+          hint={`${s.transfersCount} transferência(s) · ${activeWishes.length} desejo(s)`}
+          linkTo="/transferencias"
+          linkLabel="Ver transf."
+          icon={<ArrowLeftRight className="h-3.5 w-3.5" />}
+        />
       </div>
 
       <div className="mb-4 grid gap-4 lg:grid-cols-2">
         <CardBox title="Previsão de fechamento do mês" sub={monthLabel(month)} icon={<TrendingUp className="h-4 w-4" />}>
           <ul className="space-y-2 text-sm">
-            <li className="flex justify-between"><span className="text-muted-foreground">Renda do mês</span><span className="text-success">{brl(s.income, hide)}</span></li>
-            <li className="flex justify-between"><span className="text-muted-foreground">− Contas do mês</span><span>{brl(s.billsTotal, hide)}</span></li>
-            <li className="flex justify-between"><span className="text-muted-foreground">− Faturas de cartão</span><span>{brl(s.cards, hide)}</span></li>
-            <li className="flex justify-between"><span className="text-muted-foreground">− Transferências</span><span>{brl(s.transfersTotal, hide)}</span></li>
+            <li className="flex justify-between"><span className="text-muted-foreground">Renda do mês</span><span className="tabular-nums text-success">{brl(s.income, hide)}</span></li>
+            <li className="flex justify-between"><span className="text-muted-foreground">− Contas do mês</span><span className="tabular-nums">{brl(s.billsTotal, hide)}</span></li>
+            <li className="flex justify-between"><span className="text-muted-foreground">− Faturas de cartão</span><span className="tabular-nums">{brl(s.cards, hide)}</span></li>
+            <li className="flex justify-between"><span className="text-muted-foreground">− Transferências</span><span className="tabular-nums">{brl(s.transfersTotal, hide)}</span></li>
           </ul>
           <div className="mt-4 border-t border-border pt-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-medium">= Saldo livre projetado</span>
-              <span className={`text-2xl font-semibold ${forecast < 0 ? "text-destructive" : "text-success"}`}>{brl(forecast, hide)}</span>
+              <span className={`tabular-nums text-2xl font-semibold ${forecast < 0 ? "text-destructive" : "text-success"}`}>{brl(forecast, hide)}</span>
             </div>
             <p className={`mt-1 text-xs ${mood.tone}`}>{mood.text}</p>
           </div>
         </CardBox>
 
-        <CardBox title="Cartões" sub={`Fatura de ${monthLabel(month)}`} action={<Link to="/cartoes" className="text-xs text-primary">Ver cartões</Link>}>
+        <CardBox title="Cartões" sub={`Fatura de ${monthLabel(month)}`} action={<Link to="/cartoes" className="text-xs text-primary hover:underline">Ver cartões</Link>}>
           {data.cards.length === 0 ? <Empty>Nenhum cartão cadastrado.</Empty> : <div className="space-y-3">
             {data.cards.map((c) => {
               if (c.kind === "meal") {
                 const { available, carryover, spent } = mealAvailableInMonth(data, c, month);
                 return (
-                  <div key={c.id} className="rounded-lg border border-border p-3">
-                    <div className="mb-2 flex items-center justify-between gap-2">
+                  <div key={c.id} className="vn-physical-card rounded-xl p-3.5 transition-all duration-200">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <p className="flex items-center gap-2 text-sm font-medium"><Utensils className="h-4 w-4 text-primary" />{c.name}</p>
-                      {carryover > 0 && <span className="text-[11px] text-success">+{brl(carryover, hide)} do mês ant.</span>}
+                      {carryover > 0 && <span className="tabular-nums text-[11px] text-success">+{brl(carryover, hide)} do mês ant.</span>}
                     </div>
                     <div className="grid grid-cols-2 gap-2 text-xs">
-                      <div><p className="text-muted-foreground">Quanto ainda tem</p><p className={available < 0 ? "text-destructive" : "text-success"}>{brl(available, hide)}</p></div>
-                      <div><p className="text-muted-foreground">Quanto já gastou</p><p className="text-warning">{brl(spent, hide)}</p></div>
+                      <div><p className="text-muted-foreground">Quanto ainda tem</p><p className={`tabular-nums font-medium ${available < 0 ? "text-destructive" : "text-success"}`}>{brl(available, hide)}</p></div>
+                      <div><p className="text-muted-foreground">Quanto já gastou</p><p className="tabular-nums font-medium text-warning">{brl(spent, hide)}</p></div>
                     </div>
                   </div>
                 );
               }
               const paid = isInvoicePaid(c, month, data);
               return (
-                <div key={c.id} className="rounded-lg border border-border p-3">
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <p className="flex items-center gap-2 text-sm font-medium"><CreditCard className="h-4 w-4 text-primary" />{c.name}</p>
+                <div
+                  key={c.id}
+                  className={`vn-physical-card rounded-xl p-3.5 transition-all duration-200 ${paid ? "border-success/30 bg-success/5" : ""}`}
+                >
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <CreditCard className="h-4 w-4 shrink-0 text-primary" />
+                      <span className="text-sm font-medium">{c.name}</span>
+                      {c.last4 && <span className="tabular-nums rounded bg-white/5 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">•••• {c.last4}</span>}
+                    </div>
                     <button
                       type="button"
                       onClick={() => actions.toggleInvoicePaid(c.id, month)}
-                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs transition-colors ${
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-xs transition-all duration-200 ${
                         paid
                           ? "border-success/40 bg-success/15 text-success hover:bg-success/25"
                           : "border-border text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -246,9 +352,9 @@ function Overview() {
                     </button>
                   </div>
                   <div className="grid grid-cols-3 gap-2 text-xs">
-                    <div><p className="text-muted-foreground">Limite livre</p><p>{brl(c.limit - usedLimit(data, c.id, month), hide)}</p></div>
-                    <div><p className="text-muted-foreground">Fatura atual</p><p className={paid ? "text-success" : "text-warning"}>{brl(invoicePending(data, c.id, month), hide)}</p></div>
-                    <div><p className="text-muted-foreground">Próxima fatura</p><p>{brl(invoicePending(data, c.id, addMonths(month, 1)), hide)}</p></div>
+                    <div><p className="text-muted-foreground">Limite livre</p><p className="tabular-nums">{brl(c.limit - usedLimit(data, c.id, month), hide)}</p></div>
+                    <div><p className="text-muted-foreground">Fatura atual</p><p className={`tabular-nums font-medium ${paid ? "text-success" : "text-warning"}`}>{brl(invoicePending(data, c.id, month), hide)}</p></div>
+                    <div><p className="text-muted-foreground">Próxima fatura</p><p className="tabular-nums">{brl(invoicePending(data, c.id, addMonths(month, 1)), hide)}</p></div>
                   </div>
                 </div>
               );
@@ -257,15 +363,20 @@ function Overview() {
         </CardBox>
 
         <CardBox title="Compromissos futuros" sub="Parcelas nos próximos meses" icon={<CalendarClock className="h-4 w-4" />}>
-          <p className="mb-3 text-2xl font-semibold">{brl(futureTotal, hide)}</p>
+          <p className="tabular-nums mb-3 text-2xl font-semibold">{brl(futureTotal, hide)}</p>
           {futureTotal === 0 ? <Empty>Nenhuma parcela futura. Compras parceladas aparecem aqui.</Empty> : <ul className="space-y-1.5 text-sm">
-            {Object.entries(byMonth).sort().slice(0, 5).map(([m, v]) => <li key={m} className="flex justify-between"><span className="capitalize text-muted-foreground">{monthLabel(m)}</span><span>{brl(v, hide)}</span></li>)}
+            {Object.entries(byMonth).sort().slice(0, 5).map(([m, v]) => <li key={m} className="flex justify-between"><span className="capitalize text-muted-foreground">{monthLabel(m)}</span><span className="tabular-nums">{brl(v, hide)}</span></li>)}
           </ul>}
         </CardBox>
 
-        <CardBox title="Vencimentos nos próximos 7 dias" sub="Contas pendentes e faturas" icon={<CalendarDays className="h-4 w-4" />}>
+        <CardBox
+          title="Vencimentos nos próximos 7 dias"
+          sub="Contas pendentes e faturas"
+          icon={<CalendarDays className="h-4 w-4" />}
+          action={<Link to="/desejos" className="inline-flex items-center gap-1 text-xs text-primary hover:underline"><Gift className="h-3.5 w-3.5" />Desejos</Link>}
+        >
           {dues.length === 0 ? <Empty>Nenhum vencimento nos próximos 7 dias.</Empty> : <ul className="divide-y divide-border">
-            {dues.map((d) => <li key={d.id} className="flex justify-between py-2 text-sm"><span>{d.name} <span className="text-xs text-muted-foreground">{d.date.toLocaleDateString("pt-BR")}</span></span><span className="text-warning">{brl(d.v, hide)}</span></li>)}
+            {dues.map((d) => <li key={d.id} className="flex justify-between py-2 text-sm"><span>{d.name} <span className="text-xs text-muted-foreground">{d.date.toLocaleDateString("pt-BR")}</span></span><span className="tabular-nums text-warning">{brl(d.v, hide)}</span></li>)}
           </ul>}
         </CardBox>
       </div>
@@ -280,7 +391,7 @@ function Overview() {
         <CardBox title="Evolução mensal" sub="Últimos 6 meses">
           <div className="h-64"><ResponsiveContainer>
             <BarChart data={bars}><XAxis dataKey="name" stroke="var(--muted-foreground)" fontSize={11} tickLine={false} axisLine={false} /><YAxis hide /><Tooltip {...tip} cursor={{ fill: "var(--accent)" }} />
-              <Bar dataKey="Renda" fill="var(--success)" radius={[4, 4, 0, 0]} /><Bar dataKey="Despesas" fill="var(--primary)" radius={[4, 4, 0, 0]} /></BarChart>
+              <Bar dataKey="Renda" fill="#22C55E" radius={[4, 4, 0, 0]} /><Bar dataKey="Despesas" fill="#38BDF8" radius={[4, 4, 0, 0]} /></BarChart>
           </ResponsiveContainer></div>
         </CardBox>
       </div>

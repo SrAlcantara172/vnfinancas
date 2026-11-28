@@ -1,1 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#09090B"/><rect x="120" y="280" width="56" height="112" rx="14" fill="#2563EB"/><rect x="228" y="200" width="56" height="192" rx="14" fill="#2563EB"/><rect x="336" y="120" width="56" height="272" rx="14" fill="#10B981"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#13213D" />
+      <stop offset="100%" stop-color="#090D16" />
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGlow)" />
+  <rect x="130" y="264" width="64" height="140" rx="32" fill="#22C55E" />
+  <rect x="224" y="190" width="64" height="214" rx="32" fill="#F59E0B" />
+  <rect x="318" y="116" width="64" height="288" rx="32" fill="#38BDF8" />
+</svg>

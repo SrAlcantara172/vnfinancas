@@ -5,7 +5,14 @@ import { Btn, CardBox, Empty } from "@/components/vn/ui";
 import { actions, brl, useVn } from "@/lib/vn-store";
 
 export const Route = createFileRoute("/transferencias")({
-  head: () => ({ meta: [{ title: "Transferências — VnFinanças" }, { name: "description", content: "Transferências para pessoas." }, { property: "og:title", content: "Transferências — VnFinanças" }, { property: "og:description", content: "Transferências para pessoas." }] }),
+  head: () => ({
+    meta: [
+      { title: "Transferências — VnFinanças" },
+      { name: "description", content: "Transferências para pessoas." },
+      { property: "og:title", content: "Transferências — VnFinanças" },
+      { property: "og:description", content: "Transferências para pessoas." },
+    ],
+  }),
   component: () => <Shell title="Transferências"><Page /></Shell>,
 });
 
@@ -13,22 +20,58 @@ function Page() {
   const { data, month, hide } = useVn();
   const f = useForm();
   const list = data.transfers.filter((t) => t.date.startsWith(month));
+
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-semibold">Transferências para pessoas</h1><MonthBar /></div>
-      <CardBox title="Transferências do mês" sub={`${list.filter((t) => !t.done).length} pendente(s)`} action={<Btn onClick={() => f.open("transfer")}><Plus className="h-4 w-4" />Adicionar</Btn>}>
-        {list.length === 0 ? <Empty>Nenhuma transferência neste mês.</Empty> : <ul className="divide-y divide-border">
-          {list.map((t) => (
-            <li key={t.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3">
-              <div className="min-w-0"><p className="truncate text-sm">{t.person}</p><p className="text-xs text-muted-foreground">{t.date.split("-").reverse().join("/")} · {brl(t.amount, hide)}</p></div>
-              <div className="flex items-center gap-3">
-                {t.done ? <button onClick={() => actions.update("transfers", t.id, { done: false })} className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2.5 py-1 text-xs text-success"><Check className="h-3 w-3" />Transferido</button>
-                  : <Btn variant="ghost" onClick={() => actions.update("transfers", t.id, { done: true })}>Marcar como transferido</Btn>}
-                <button aria-label="Excluir" onClick={() => actions.remove("transfers", t.id)} className="text-muted-foreground hover:text-destructive"><Trash2 className="h-4 w-4" /></button>
-              </div>
-            </li>
-          ))}
-        </ul>}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Transferências para pessoas</h1>
+        <MonthBar />
+      </div>
+
+      <CardBox
+        title="Transferências do mês"
+        sub={`${list.filter((t) => !t.done).length} pendente(s)`}
+        action={<Btn onClick={() => f.open("transfer")}><Plus className="h-4 w-4" />Adicionar</Btn>}
+      >
+        {list.length === 0 ? (
+          <Empty>Nenhuma transferência neste mês.</Empty>
+        ) : (
+          <ul className="divide-y divide-border">
+            {list.map((t) => (
+              <li key={t.id} className="flex flex-col gap-2 py-3 sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm">{t.person}</p>
+                  <p className="tabular-nums text-xs text-muted-foreground">
+                    {t.date.split("-").reverse().join("/")} · {brl(t.amount, hide)}
+                  </p>
+                </div>
+                <div className="flex items-center justify-between gap-2 sm:justify-end">
+                  {t.done ? (
+                    <button
+                      type="button"
+                      onClick={() => actions.update("transfers", t.id, { done: false })}
+                      className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2.5 py-1 text-xs text-success transition-colors hover:bg-success/25"
+                    >
+                      <Check className="h-3 w-3" />Transferido
+                    </button>
+                  ) : (
+                    <Btn variant="ghost" onClick={() => actions.update("transfers", t.id, { done: true })}>
+                      Marcar como transferido
+                    </Btn>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Excluir"
+                    onClick={() => actions.remove("transfers", t.id)}
+                    className="rounded p-1.5 text-muted-foreground transition-colors hover:text-destructive"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </CardBox>
       {f.modal}
     </>

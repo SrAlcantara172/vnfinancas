@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { ArrowUpRight, CalendarCheck2, CheckCircle2, ChevronLeft, ChevronRight, CreditCard, Pencil, Plus, Repeat, Trash2, Utensils } from "lucide-react";
 import { Shell, MonthBar, useForm } from "@/components/vn/shell";
-import { Btn, CardBox, Empty, Field, Modal } from "@/components/vn/ui";
+import { Btn, Empty, Field, Modal } from "@/components/vn/ui";
 import { actions, addMonths, brl, CATEGORIES, installmentIn, invoice, isInvoicePaid, isPurchasePaid, mealAvailableInMonth, monthDiff, monthLabel, toBrl, usedLimit, useVn, type Card, type Purchase } from "@/lib/vn-store";
 
 export const Route = createFileRoute("/cartoes")({
@@ -72,37 +72,49 @@ function Page() {
           if (c.kind === "meal") {
             const { available, carryover, spent, budget } = mealAvailableInMonth(data, c, month);
             const mealItems = data.purchases.filter((p) => p.cardId === c.id && p.month === month);
+            const pct = Math.min(100, budget > 0 ? (spent / budget) * 100 : 0);
             return (
-              <CardBox
-                key={c.id}
-                title={c.name}
-                sub={`Vale-refeição · ${monthLabel(month)}${c.last4 ? ` · final ${c.last4}` : ""}`}
-                icon={<Utensils className="h-4 w-4" />}
-                action={
-                  <button aria-label="Excluir cartão" onClick={() => actions.remove("cards", c.id)} className="rounded p-1 text-muted-foreground hover:text-destructive">
+              <div key={c.id} className="vn-physical-card overflow-hidden rounded-2xl p-4 sm:p-5 transition-all duration-200">
+                <div className="mb-3 flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary">
+                        <Utensils className="h-4 w-4" />
+                      </span>
+                      <h2 className="truncate text-base font-semibold">{c.name}</h2>
+                      {c.last4 && <span className="tabular-nums rounded bg-white/5 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">•••• {c.last4}</span>}
+                    </div>
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      Vale-refeição · <span className="capitalize">{monthLabel(month)}</span>
+                    </p>
+                  </div>
+                  <button aria-label="Excluir cartão" onClick={() => actions.remove("cards", c.id)} className="shrink-0 rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-destructive">
                     <Trash2 className="h-4 w-4" />
                   </button>
-                }
-              >
-                <div className="mb-2 h-1.5 overflow-hidden rounded-full bg-muted">
-                  <div className="h-full bg-primary" style={{ width: `${Math.min(100, budget > 0 ? (spent / budget) * 100 : 0)}%` }} />
+                </div>
+
+                <div className="mb-3 h-2 overflow-hidden rounded-full bg-background/80">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{ width: `${pct}%`, background: "linear-gradient(90deg, #22C55E 0%, #F59E0B 100%)" }}
+                  />
                 </div>
                 <div className="mb-4 grid grid-cols-3 gap-2 text-xs">
-                  <div><p className="text-muted-foreground">Quanto ainda tem</p><p className={`font-medium ${available < 0 ? "text-destructive" : "text-success"}`}>{brl(available, hide)}</p></div>
-                  <div><p className="text-muted-foreground">Quanto já gastou</p><p className="font-medium text-warning">{brl(spent, hide)}</p></div>
+                  <div><p className="text-muted-foreground">Quanto ainda tem</p><p className={`tabular-nums font-medium ${available < 0 ? "text-destructive" : "text-success"}`}>{brl(available, hide)}</p></div>
+                  <div><p className="text-muted-foreground">Quanto já gastou</p><p className="tabular-nums font-medium text-warning">{brl(spent, hide)}</p></div>
                   <div>
                     <p className="text-muted-foreground">Saldo do mês</p>
-                    <p className="font-medium">{brl(budget, hide)}</p>
-                    {carryover > 0 && <p className="text-[11px] text-success">+{brl(carryover, hide)} do mês ant.</p>}
+                    <p className="tabular-nums font-medium">{brl(budget, hide)}</p>
+                    {carryover > 0 && <p className="tabular-nums text-[11px] text-success">+{brl(carryover, hide)} ant.</p>}
                   </div>
                 </div>
                 {mealItems.length === 0 ? <Empty>Nenhum uso registrado neste mês.</Empty> : (
                   <ul className="divide-y divide-border">
                     {mealItems.map((p) => (
-                      <li key={p.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                      <li key={p.id} className="flex items-center justify-between gap-2 py-2.5 text-sm">
                         <span className="min-w-0 truncate">{p.desc}</span>
-                        <span className="flex shrink-0 items-center gap-2">
-                          {brl(p.amount, hide)}
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          <span className="tabular-nums">{brl(p.amount, hide)}</span>
                           <button
                             type="button"
                             aria-label="Editar lançamento"
@@ -120,7 +132,7 @@ function Page() {
                     ))}
                   </ul>
                 )}
-              </CardBox>
+              </div>
             );
           }
 
@@ -129,19 +141,39 @@ function Page() {
           const activeInvoice = c.invoiceMonth || month;
           const nextInvoice = addMonths(activeInvoice, 1);
           const paid = isInvoicePaid(c, month, data);
+          const limitPct = Math.min(100, c.limit > 0 ? Math.max(0, (used / c.limit) * 100) : 0);
 
           return (
-            <CardBox
+            <div
               key={c.id}
-              title={c.name}
-              sub={`Melhor dia ${c.closingDay ?? 1} · Vence dia ${c.dueDay}${c.last4 ? ` · final ${c.last4}` : ""}`}
-              icon={<CreditCard className="h-4 w-4" />}
-              action={
+              className={`vn-physical-card overflow-hidden rounded-2xl p-4 sm:p-5 transition-all duration-200 ${paid ? "border-success/35" : ""}`}
+            >
+              {/* Cabeçalho responsivo empilhado no mobile */}
+              <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary">
+                      <CreditCard className="h-4 w-4" />
+                    </span>
+                    <h2 className="truncate text-base font-semibold">{c.name}</h2>
+                    {c.last4 && (
+                      <span className="tabular-nums rounded bg-white/5 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                        •••• {c.last4}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                    <span>Melhor dia {c.closingDay ?? 1}</span>
+                    <span>·</span>
+                    <span>Vence dia {c.dueDay}</span>
+                  </div>
+                </div>
+
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => actions.toggleInvoicePaid(c.id, month)}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors ${
+                    className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-all duration-200 ${
                       paid
                         ? "border-success/40 bg-success/15 text-success hover:bg-success/25"
                         : "border-border text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -156,7 +188,7 @@ function Page() {
                       actions.update("cards", c.id, { invoiceMonth: nextInvoice });
                       actions.setMonth(nextInvoice);
                     }}
-                    className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                    className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                     title={`Fechar fatura atual e direcionar novas compras para ${monthLabel(nextInvoice)}`}
                   >
                     <CalendarCheck2 className="h-3.5 w-3.5" />
@@ -167,15 +199,17 @@ function Page() {
                     aria-label="Editar datas do cartão"
                     title="Editar melhor dia de compra e vencimento"
                     onClick={() => setEditing(c)}
-                    className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     <Pencil className="h-4 w-4" />
                   </button>
-                  <button aria-label="Excluir cartão" onClick={() => actions.remove("cards", c.id)} className="rounded p-1 text-muted-foreground hover:text-destructive"><Trash2 className="h-4 w-4" /></button>
+                  <button aria-label="Excluir cartão" onClick={() => actions.remove("cards", c.id)} className="rounded p-1.5 text-muted-foreground hover:text-destructive">
+                    <Trash2 className="h-4 w-4" />
+                  </button>
                 </div>
-              }
-            >
-              <div className="mb-3 flex items-center justify-between rounded-md border border-border bg-background/50 px-2.5 py-1.5 text-xs">
+              </div>
+
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-background/60 px-2.5 py-1.5 text-xs">
                 <span className="text-muted-foreground">Novas compras caem em:</span>
                 <div className="flex items-center gap-1">
                   <button
@@ -197,66 +231,84 @@ function Page() {
                   </button>
                 </div>
               </div>
-              <div className="mb-2 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full bg-primary" style={{ width: `${Math.min(100, (used / c.limit) * 100)}%` }} /></div>
+
+              <div className="mb-3 h-2 overflow-hidden rounded-full bg-background/80">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${limitPct}%`,
+                    background: limitPct >= 90 ? "#EF4444" : "linear-gradient(90deg, #22C55E 0%, #F59E0B 60%, #38BDF8 100%)",
+                  }}
+                />
+              </div>
+
               <div className="mb-4 grid grid-cols-3 gap-2 text-xs">
-                <div><p className="text-muted-foreground">Disponível</p><p className="font-medium">{brl(c.limit - used, hide)}</p></div>
+                <div><p className="text-muted-foreground">Disponível</p><p className="tabular-nums font-medium">{brl(c.limit - used, hide)}</p></div>
                 <div>
                   <p className="text-muted-foreground">Fatura atual</p>
-                  <p className={`font-medium ${paid ? "text-success" : "text-warning"}`}>{brl(invoice(data, c.id, month), hide)}</p>
+                  <p className={`tabular-nums font-medium ${paid ? "text-success" : "text-warning"}`}>{brl(invoice(data, c.id, month), hide)}</p>
                 </div>
-                <div><p className="text-muted-foreground">Próxima</p><p className="font-medium">{brl(invoice(data, c.id, addMonths(month, 1)), hide)}</p></div>
+                <div><p className="text-muted-foreground">Próxima</p><p className="tabular-nums font-medium">{brl(invoice(data, c.id, addMonths(month, 1)), hide)}</p></div>
               </div>
+
               {purchases.length === 0 ? <Empty>Sem lançamentos nesta fatura.</Empty> : <ul className="divide-y divide-border">
                 {purchases.map((p) => {
                   const itemPaid = isPurchasePaid(p, month);
                   return (
-                    <li key={p.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-                      <span className="flex min-w-0 items-center gap-1.5 truncate">
-                        <span className={`truncate ${itemPaid ? "text-muted-foreground line-through" : ""}`}>{p.desc}</span>
+                    <li
+                      key={p.id}
+                      className={`flex flex-col gap-1.5 py-2.5 text-sm transition-all duration-200 sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
+                        itemPaid ? "rounded-lg bg-success/5 px-2" : ""
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className={`truncate transition-all duration-200 ${itemPaid ? "text-muted-foreground line-through" : ""}`}>{p.desc}</span>
                         {p.recurring ? (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                             <Repeat className="h-2.5 w-2.5" />mensal
                           </span>
                         ) : (
-                          <span className="text-xs text-muted-foreground">{monthDiff(p.month, month) + 1}/{p.installments}</span>
+                          <span className="tabular-nums shrink-0 text-xs text-muted-foreground">{monthDiff(p.month, month) + 1}/{p.installments}</span>
                         )}
                       </span>
-                      <span className="flex shrink-0 items-center gap-1.5">
-                        <span className={`mr-0.5 ${itemPaid ? "text-success" : ""}`}>{brl(installmentIn(p, month), hide)}</span>
-                        <button
-                          type="button"
-                          aria-label={itemPaid ? "Marcar lançamento como pendente" : "Marcar lançamento como pago"}
-                          title={itemPaid ? "Pago neste mês (clique para desmarcar)" : "Marcar este lançamento como pago"}
-                          onClick={() => actions.togglePurchasePaid(p.id, month)}
-                          className={`rounded p-1 transition-colors ${itemPaid ? "text-success hover:bg-accent" : "text-muted-foreground hover:bg-accent hover:text-success"}`}
-                        >
-                          <CheckCircle2 className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Editar lançamento"
-                          title="Editar lançamento da fatura"
-                          onClick={() => openPurchaseEdit(p)}
-                          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Mover para conta paga"
-                          title="Mover para Contas do mês como pago"
-                          onClick={() => actions.moveToPaidBill(p, month)}
-                          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-success"
-                        >
-                          <ArrowUpRight className="h-4 w-4" />
-                        </button>
-                        <button aria-label="Excluir" onClick={() => actions.remove("purchases", p.id)} className="rounded p-1 text-muted-foreground hover:text-destructive"><Trash2 className="h-4 w-4" /></button>
+                      <span className="flex items-center justify-between gap-1.5 sm:justify-end">
+                        <span className={`tabular-nums mr-1 font-medium ${itemPaid ? "text-success" : ""}`}>{brl(installmentIn(p, month), hide)}</span>
+                        <span className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label={itemPaid ? "Marcar lançamento como pendente" : "Marcar lançamento como pago"}
+                            title={itemPaid ? "Pago neste mês (clique para desmarcar)" : "Marcar este lançamento como pago"}
+                            onClick={() => actions.togglePurchasePaid(p.id, month)}
+                            className={`rounded p-1 transition-colors duration-200 ${itemPaid ? "text-success hover:bg-accent" : "text-muted-foreground hover:bg-accent hover:text-success"}`}
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Editar lançamento"
+                            title="Editar lançamento da fatura"
+                            onClick={() => openPurchaseEdit(p)}
+                            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Mover para conta paga"
+                            title="Mover para Contas do mês como pago"
+                            onClick={() => actions.moveToPaidBill(p, month)}
+                            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-success"
+                          >
+                            <ArrowUpRight className="h-4 w-4" />
+                          </button>
+                          <button aria-label="Excluir" onClick={() => actions.remove("purchases", p.id)} className="rounded p-1 text-muted-foreground hover:text-destructive"><Trash2 className="h-4 w-4" /></button>
+                        </span>
                       </span>
                     </li>
                   );
                 })}
               </ul>}
-            </CardBox>
+            </div>
           );
         })}
       </div>

@@ -6,7 +6,14 @@ import { Btn, CardBox, Empty, Field, Modal } from "@/components/vn/ui";
 import { actions, brl, incomeInMonth, isRecurringIncome, monthLabel, shortMonthLabel, toBrl, useVn, type Income } from "@/lib/vn-store";
 
 export const Route = createFileRoute("/rendas")({
-  head: () => ({ meta: [{ title: "Rendas do mês — VnFinanças" }, { name: "description", content: "Salário e entradas registradas do mês." }, { property: "og:title", content: "Rendas do mês — VnFinanças" }, { property: "og:description", content: "Salário e entradas registradas do mês." }] }),
+  head: () => ({
+    meta: [
+      { title: "Rendas do mês — VnFinanças" },
+      { name: "description", content: "Salário e entradas registradas do mês." },
+      { property: "og:title", content: "Rendas do mês — VnFinanças" },
+      { property: "og:description", content: "Salário e entradas registradas do mês." },
+    ],
+  }),
   component: () => <Shell title="Rendas do mês"><Page /></Shell>,
 });
 
@@ -49,50 +56,64 @@ function Page() {
 
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-semibold">Rendas</h1><MonthBar /></div>
-      <CardBox title="Entradas do mês" sub={`Total: ${brl(total, hide)}`} action={<Btn onClick={() => f.open("income")}><Plus className="h-4 w-4" />Adicionar</Btn>}>
-        {list.length === 0 ? <Empty>Nenhuma renda registrada neste mês.</Empty> : <ul className="divide-y divide-border">
-          {list.map((i) => {
-            const rec = isRecurringIncome(i);
-            return (
-              <li key={i.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3">
-                <div className="min-w-0">
-                  <p className="flex flex-wrap items-center gap-1.5 truncate text-sm">
-                    <span className="truncate">{i.desc}</span>
-                    {rec && (
-                      <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                        <Repeat className="h-2.5 w-2.5" />mensal
-                      </span>
-                    )}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {rec ? `Fixa desde ${shortMonthLabel(i.month)}` : monthLabel(i.month)}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="mr-1 text-sm font-medium text-success">{brl(i.amount, hide)}</span>
-                  <button
-                    type="button"
-                    aria-label="Editar renda"
-                    title="Editar renda"
-                    onClick={() => openEdit(i)}
-                    className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                  >
-                    <Pencil className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Excluir"
-                    onClick={() => actions.remove("incomes", i.id)}
-                    className="rounded p-1 text-muted-foreground hover:text-destructive"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Rendas</h1>
+        <MonthBar />
+      </div>
+
+      <CardBox
+        title="Entradas do mês"
+        sub={<span className="tabular-nums">Total: {brl(total, hide)}</span>}
+        action={<Btn onClick={() => f.open("income")}><Plus className="h-4 w-4" />Adicionar</Btn>}
+      >
+        {list.length === 0 ? (
+          <Empty>Nenhuma renda registrada neste mês.</Empty>
+        ) : (
+          <ul className="divide-y divide-border">
+            {list.map((i) => {
+              const rec = isRecurringIncome(i);
+              return (
+                <li key={i.id} className="flex flex-col gap-2 py-3 sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3">
+                  <div className="min-w-0">
+                    <p className="flex flex-wrap items-center gap-1.5 text-sm">
+                      <span className="truncate">{i.desc}</span>
+                      {rec && (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                          <Repeat className="h-2.5 w-2.5" />mensal
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {rec ? `Fixa desde ${shortMonthLabel(i.month)}` : monthLabel(i.month)}
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 sm:justify-end">
+                    <span className="tabular-nums mr-1 text-sm font-medium text-success">{brl(i.amount, hide)}</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-label="Editar renda"
+                        title="Editar renda"
+                        onClick={() => openEdit(i)}
+                        className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Excluir"
+                        onClick={() => actions.remove("incomes", i.id)}
+                        className="rounded p-1.5 text-muted-foreground transition-colors hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </CardBox>
 
       <Modal open={!!editing} onClose={() => setEditing(null)} title="Editar renda">

@@ -44,15 +44,61 @@ export type Purchase = {
   recurring?: boolean;
   paidMonths?: Record<string, boolean>;
 };
-export type Data = { incomes: Income[]; bills: Bill[]; transfers: Transfer[]; cards: Card[]; purchases: Purchase[] };
+export type Investment = {
+  id: string;
+  name: string;
+  kind: string;
+  amount: number;
+  month: string;
+  note?: string;
+};
+export type Wish = {
+  id: string;
+  title: string;
+  targetAmount: number;
+  savedAmount: number;
+  category: string;
+  completed: boolean;
+};
+export type Data = {
+  incomes: Income[];
+  bills: Bill[];
+  transfers: Transfer[];
+  cards: Card[];
+  purchases: Purchase[];
+  investments: Investment[];
+  wishes: Wish[];
+};
 type User = { id: string; email: string; name: string };
 export type Currency = "BRL" | "EUR";
-type State = { user: User | null; authReady: boolean; month: string; hide: boolean; data: Data; error: string; currency: Currency; rate: number; rateLive: boolean };
+type State = {
+  user: User | null;
+  authReady: boolean;
+  loadingData: boolean;
+  month: string;
+  hide: boolean;
+  data: Data;
+  error: string;
+  currency: Currency;
+  rate: number;
+  rateLive: boolean;
+};
 
-const empty: Data = { incomes: [], bills: [], transfers: [], cards: [], purchases: [] };
+const empty: Data = { incomes: [], bills: [], transfers: [], cards: [], purchases: [], investments: [], wishes: [] };
 const today = new Date();
 export const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-const initial: State = { user: null, authReady: false, month: ym(today), hide: false, data: empty, error: "", currency: "BRL", rate: 6.15, rateLive: false };
+const initial: State = {
+  user: null,
+  authReady: false,
+  loadingData: false,
+  month: ym(today),
+  hide: false,
+  data: empty,
+  error: "",
+  currency: "BRL",
+  rate: 6.15,
+  rateLive: false,
+};
 
 let state: State = initial;
 let started = false;
@@ -65,7 +111,6 @@ function set(next: Partial<State>) {
   subs.forEach((f) => f());
 }
 
-// ---------- mapeamento banco <-> app ----------
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
 const COL: Record<string, string> = {
@@ -77,6 +122,8 @@ const COL: Record<string, string> = {
   paidInvoices: "paid_invoices",
   paidMonths: "paid_months",
   cardId: "card_id",
+  targetAmount: "target_amount",
+  savedAmount: "saved_amount",
 };
 const toDb = (o: object) =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => [COL[k] ?? k, v]));
@@ -122,33 +169,61 @@ const fromPurchase = (r: Row): Purchase => ({
   recurring: Boolean(r.recurring),
   paidMonths: r.paid_months && typeof r.paid_months === "object" ? r.paid_months : {},
 });
+const fromInvestment = (r: Row): Investment => ({
+  id: r.id,
+  name: r.name,
+  kind: r.kind || "Caixinha",
+  amount: Number(r.amount),
+  month: r.month,
+  note: r.note ?? undefined,
+});
+const fromWish = (r: Row): Wish => ({
+  id: r.id,
+  title: r.title,
+  targetAmount: Number(r.target_amount),
+  savedAmount: Number(r.saved_amount),
+  category: r.category || "Outros",
+  completed: Boolean(r.completed),
+});
 
 async function loadData() {
   const userId = state.user?.id;
   if (!userId) return;
+  set({ loadingData: true });
   const sel = (t: string) => supabase.from(t).select("*");
   try {
-    const [i, b, t, c, p] = await Promise.all([
-      sel("incomes"), sel("bills"), sel("transfers"), sel("cards").order("created_at"), sel("purchases"),
+    const [i, b, t, c, p, inv, w] = await Promise.all([
+      sel("incomes"),
+      sel("bills"),
+      sel("transfers"),
+      sel("cards").order("created_at"),
+      sel("purchases"),
+      sel("investments").order("created_at", { ascending: false }),
+      sel("wishes").order("created_at", { ascending: false }),
     ]);
     if (state.user?.id !== userId) return;
-    const fail = [i, b, t, c, p].find((r) => r.error)?.error;
-    if (fail) return set({ error: `Não foi possível carregar seus dados: ${fail.message}` });
+    const coreFail = [i, b, t, c, p].find((r) => r.error)?.error;
+    if (coreFail) {
+      set({ loadingData: false, error: `Não foi possível carregar seus dados: ${coreFail.message}` });
+      return;
+    }
     set({
+      loadingData: false,
       data: {
         incomes: (i.data ?? []).map(fromIncome),
         bills: (b.data ?? []).map(fromBill),
         transfers: (t.data ?? []).map(fromTransfer),
         cards: (c.data ?? []).map(fromCard),
         purchases: (p.data ?? []).map(fromPurchase),
+        investments: inv.error ? state.data.investments : (inv.data ?? []).map(fromInvestment),
+        wishes: w.error ? state.data.wishes : (w.data ?? []).map(fromWish),
       },
     });
   } catch (e) {
-    set({ error: `Falha de conexão: ${(e as Error).message}` });
+    set({ loadingData: false, error: `Falha de conexão: ${(e as Error).message}` });
   }
 }
 
-// ---------- cotação EUR-BRL ----------
 const RATE_KEY = "vnfinancas:eurbrl";
 const RATE_TTL = 30 * 60 * 1000;
 const FALLBACK_RATE = 6.15;
@@ -196,13 +271,13 @@ async function applySession(session: Session | null) {
   if (!u) {
     if (channel) void supabase.removeChannel(channel);
     channel = null;
-    set({ user: null, data: empty, authReady: true, error: "", currency: "BRL" });
+    set({ user: null, data: empty, authReady: true, loadingData: false, error: "", currency: "BRL" });
     return;
   }
   if (state.user?.id === u.id) return;
   const meta = u.user_metadata as { name?: string } | undefined;
   const email = u.email ?? "";
-  set({ user: { id: u.id, email, name: meta?.name?.trim() || email.split("@")[0]! }, data: empty, authReady: false, error: "" });
+  set({ user: { id: u.id, email, name: meta?.name?.trim() || email.split("@")[0]! }, data: empty, authReady: false, loadingData: true, error: "" });
   await Promise.all([loadData(), loadProfile()]);
   set({ authReady: true });
   subscribeRealtime(u.id);
@@ -284,7 +359,7 @@ export const actions = {
       .catch((e: Error) => revert(e.message));
   },
   add<K extends keyof Data>(k: K, item: Data[K][number]) {
-    set({ data: { ...state.data, [k]: [...state.data[k], item] } });
+    set({ data: { ...state.data, [k]: [item, ...state.data[k]] } });
     persist(() => supabase.from(k).insert(toDb(item)));
   },
   update<K extends keyof Data>(k: K, id: string, patch: Partial<Data[K][number]>) {
@@ -361,13 +436,14 @@ export const actions = {
       month: "2-digit",
       day: "2-digit",
     }).format(new Date());
+    const dueDate = todaySP.startsWith(month) ? todaySP : `${month}-01`;
 
     const bill: Bill = {
       id: uid(),
       desc: !p.recurring && p.installments > 1 ? `${p.desc} (${monthDiff(p.month, month) + 1}/${p.installments})` : p.desc,
       amount: partAmount,
       category: p.category || "Outros",
-      due: todaySP,
+      due: dueDate,
       paid: true,
       installments: 1,
       recurring: false,
@@ -375,7 +451,7 @@ export const actions = {
     };
 
     if (p.recurring) {
-      set({ data: { ...state.data, bills: [...state.data.bills, bill] } });
+      set({ data: { ...state.data, bills: [bill, ...state.data.bills] } });
       persist(() => supabase.from("bills").insert(toDb(bill)));
       return;
     }
@@ -389,7 +465,7 @@ export const actions = {
           return { ...x, amount: nextAmount, installments: remainingInstallments, month: addMonths(p.month, 1) };
         });
 
-    set({ data: { ...state.data, bills: [...state.data.bills, bill], purchases: nextPurchases } });
+    set({ data: { ...state.data, bills: [bill, ...state.data.bills], purchases: nextPurchases } });
 
     const run = async () => {
       const ins = await supabase.from("bills").insert(toDb(bill));
@@ -406,9 +482,15 @@ export const actions = {
 
     persist(run);
   },
+  addWishDeposit(wishId: string, deltaBrl: number) {
+    const wish = state.data.wishes.find((w) => w.id === wishId);
+    if (!wish) return;
+    const nextSaved = Math.max(0, Math.round((wish.savedAmount + deltaBrl) * 100) / 100);
+    const completed = wish.targetAmount > 0 && nextSaved >= wish.targetAmount;
+    actions.update("wishes", wishId, { savedAmount: nextSaved, completed });
+  },
 };
 
-// ---------- cálculos ----------
 export function addMonths(month: string, n: number) {
   const [y, m] = month.split("-").map(Number);
   return ym(new Date(y!, m! - 1 + n, 1));
@@ -478,7 +560,6 @@ export function invoicePending(d: Data, cardId: string, month: string): number {
     .filter((p) => p.cardId === cardId && !isPurchasePaid(p, month))
     .reduce((s, p) => s + installmentIn(p, month), 0);
 }
-/** Parcela/valor de uma compra que cai no mês informado (0 se não houver). */
 export function installmentIn(p: Purchase, month: string) {
   const diff = monthDiff(p.month, month);
   if (diff < 0) return 0;
@@ -493,13 +574,11 @@ export function invoice(d: Data, cardId: string | null, month: string) {
     })
     .reduce((s, p) => s + installmentIn(p, month), 0);
 }
-/** Gasto no cartão refeição apenas no mês informado. */
 export function mealSpentInMonth(d: Data, cardId: string, month: string) {
   return d.purchases
     .filter((p) => p.cardId === cardId && p.month === month)
     .reduce((s, p) => s + p.amount, 0);
 }
-/** Saldo disponível no cartão refeição no mês: recarga mensal + sobra do mês anterior - gasto do mês. */
 export function mealAvailableInMonth(d: Data, card: Card, month: string): { available: number; carryover: number; spent: number; budget: number } {
   const baseRecharge = card.limit;
   const monthsToWalk = Array.from(new Set(
@@ -524,7 +603,6 @@ export function mealAvailableInMonth(d: Data, card: Card, month: string): { avai
   const available = Math.round((budget - spent) * 100) / 100;
   return { available, carryover, spent, budget };
 }
-/** Limite comprometido (cartão de crédito). */
 export function usedLimit(d: Data, cardId: string, month: string) {
   return d.purchases.filter((p) => p.cardId === cardId).reduce((s, p) => {
     if (p.recurring) return s + p.amount;
@@ -547,7 +625,21 @@ export function summary(d: Data, month: string) {
   const transfersTotal = transfers.reduce((s, t) => s + t.amount, 0);
   const transfersPending = transfers.filter((t) => !t.done).reduce((s, t) => s + t.amount, 0);
   const expenses = billsTotal + cards;
-  return { income, billsTotal, billsPending, cards, cardsPending, pendingTotal, expenses, transfersTotal, transfersPending, transfersCount: transfers.length, free: income - expenses - transfersTotal };
+  const piggyTotal = d.investments.reduce((s, inv) => s + inv.amount, 0);
+  return {
+    income,
+    billsTotal,
+    billsPending,
+    cards,
+    cardsPending,
+    pendingTotal,
+    expenses,
+    transfersTotal,
+    transfersPending,
+    transfersCount: transfers.length,
+    piggyTotal,
+    free: income - expenses - transfersTotal,
+  };
 }
 export const brl = (v: number, hide = false) => {
   const eur = state.currency === "EUR";
@@ -560,3 +652,4 @@ export const monthLabel = (m: string) => {
   return new Date(y!, mo! - 1, 1).toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
 };
 export const CATEGORIES = ["Moradia", "Alimentação", "Transporte", "Saúde", "Lazer", "Educação", "Assinaturas", "Empréstimo", "Outros"];
+export const INVESTMENT_KINDS = ["Caixinha", "Fundo", "Tesouro / CDB", "Reserva", "Outro"];
