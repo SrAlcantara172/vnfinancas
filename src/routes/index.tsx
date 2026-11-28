@@ -18,16 +18,18 @@ export const Route = createFileRoute("/")({
 
 const COLORS = ["#22C55E", "#F59E0B", "#38BDF8", "var(--chart-4)", "var(--chart-5)", "oklch(0.6 0.15 300)", "oklch(0.7 0.12 200)", "oklch(0.55 0.1 120)", "oklch(0.65 0.14 40)"];
 
-function freeMood(free: number, income: number) {
+function freeMood(free: number, income: number, committedPct: number) {
   if (free < 0) {
     return {
       text: "Saldo no vermelho este mês — segura as pontas que no fim dá tudo certo: nada quebrado, nada faltando, nada fora do lugar.",
       tone: "text-destructive",
     };
   }
-  if (income > 0 && free < income * 0.2) {
+  if (committedPct >= 90 || (income > 0 && free < income * 0.2)) {
     return {
-      text: "Saldo no azul, mas curtinho — melhor guardar um pouco e maneirar.",
+      text: committedPct >= 90
+        ? `${committedPct}% da renda já comprometida — margem bem curta para o resto do mês.`
+        : "Saldo no azul, mas curtinho — melhor guardar um pouco e maneirar.",
       tone: "text-warning",
     };
   }
@@ -67,7 +69,7 @@ function Stat({ label, value, hint, linkTo, linkLabel, icon, tone = "" }: { labe
     <div className="vn-card flex flex-col justify-between p-4 transition-all duration-200">
       <div className="mb-3 flex items-start justify-between gap-2 text-xs text-muted-foreground">
         <span className="min-w-0 leading-snug">{label}</span>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2">
           {linkTo && linkLabel && (
             <Link to={linkTo} className="whitespace-nowrap font-medium text-primary hover:underline">
               {linkLabel}
@@ -88,7 +90,7 @@ function OverviewSkeleton() {
   return (
     <div className="animate-pulse space-y-4">
       <div className="h-36 rounded-2xl border border-border bg-card/60" />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="h-28 rounded-xl border border-border bg-card/60" />
         <div className="h-28 rounded-xl border border-border bg-card/60" />
         <div className="h-28 rounded-xl border border-border bg-card/60" />
@@ -187,7 +189,7 @@ function Overview() {
   const totalOut = s.expenses + s.transfersTotal;
   const committedPct = s.income > 0 ? Math.min(100, Math.round((totalOut / s.income) * 100)) : (totalOut > 0 ? 100 : 0);
   const forecast = s.income - totalOut;
-  const mood = freeMood(s.free, s.income);
+  const mood = freeMood(s.free, s.income, committedPct);
   const expMood = expensesMood(s.pendingTotal, s.expenses, hasOverdue);
   const activeWishes = data.wishes.filter((w) => !w.completed);
   const tip = { contentStyle: { background: "var(--card)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12 }, formatter: (v: number) => brl(v, hide) };
@@ -205,7 +207,7 @@ function Overview() {
 
       {/* Cartão Hero de Saldo Livre */}
       <div
-        className="mb-4 rounded-2xl border border-white/10 p-5 sm:p-6 transition-all duration-200"
+        className="mb-4 rounded-2xl border border-white/10 p-5 transition-all duration-200 sm:p-6"
         style={{
           background:
             s.free < 0
@@ -224,14 +226,14 @@ function Overview() {
             </p>
             <p className="mt-1 text-xs text-muted-foreground">Renda − despesas − transferências</p>
           </div>
-          <div className="w-full sm:w-56">
-            <div className="mb-1.5 flex items-center justify-between text-xs">
+          <div className="w-full sm:w-60">
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
               <span className="text-muted-foreground">Renda comprometida</span>
               <span className={`tabular-nums font-semibold ${committedPct >= 90 ? "text-destructive" : committedPct >= 75 ? "text-warning" : "text-success"}`}>
                 {committedPct}%
               </span>
             </div>
-            <div className="h-2 overflow-hidden rounded-full bg-background/80">
+            <div className="relative h-2 w-full overflow-hidden rounded-full bg-white/10">
               <div
                 className="h-full rounded-full transition-all duration-300"
                 style={{
@@ -277,7 +279,7 @@ function Overview() {
           value={brl(s.piggyTotal, hide)}
           hint={`${data.investments.length} aplicação(ões) guardada(s)`}
           linkTo="/investimentos"
-          linkLabel="Ver investimentos"
+          linkLabel="Ver cofrinho"
           icon={<PiggyBank className="h-3.5 w-3.5 text-success" />}
           tone="text-success"
         />
@@ -304,7 +306,9 @@ function Overview() {
               <span className="text-sm font-medium">= Saldo livre projetado</span>
               <span className={`tabular-nums text-2xl font-semibold ${forecast < 0 ? "text-destructive" : "text-success"}`}>{brl(forecast, hide)}</span>
             </div>
-            <p className={`mt-1 text-xs ${mood.tone}`}>{mood.text}</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {committedPct}% da renda comprometida neste fechamento.
+            </p>
           </div>
         </CardBox>
 
