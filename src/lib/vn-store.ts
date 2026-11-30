@@ -436,18 +436,18 @@ export const actions = {
       month: "2-digit",
       day: "2-digit",
     }).format(new Date());
-    const dueDate = todaySP.startsWith(month) ? todaySP : `${month}-01`;
+    const debitMonth = todaySP.slice(0, 7);
 
     const bill: Bill = {
       id: uid(),
       desc: !p.recurring && p.installments > 1 ? `${p.desc} (${monthDiff(p.month, month) + 1}/${p.installments})` : p.desc,
       amount: partAmount,
       category: p.category || "Outros",
-      due: dueDate,
+      due: todaySP,
       paid: true,
       installments: 1,
       recurring: false,
-      paidMonths: { [month]: true },
+      paidMonths: { [debitMonth]: true },
     };
 
     if (p.recurring) {

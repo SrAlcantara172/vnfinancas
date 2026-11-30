@@ -27,6 +27,7 @@ type Ev = {
 
 const STATUS: Record<string, { label: string; cls: string }> = {
   created: { label: "Lançado", cls: "bg-success/15 text-success" },
+  cancelled: { label: "Cancelado (removido)", cls: "bg-destructive/15 text-destructive" },
   duplicate: { label: "Duplicado", cls: "bg-muted text-muted-foreground" },
   card_not_found: { label: "Cartão não encontrado", cls: "bg-warning/15 text-warning" },
   unparsed: { label: "Não reconhecido", cls: "bg-warning/15 text-warning" },
