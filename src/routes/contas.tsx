@@ -33,14 +33,19 @@ export const Route = createFileRoute("/contas")({
   component: () => <Shell title="Contas do mês"><Page /></Shell>,
 });
 
-function Page() {
-  const { data, month, hide, currency } = useVn();
+export function Page() {
+  const { data, month, hide, currency, rate } = useVn();
   const f = useForm();
   const [editing, setEditing] = useState<Bill | null>(null);
   const [editRecurring, setEditRecurring] = useState(false);
   const [editCategory, setEditCategory] = useState<string>(CATEGORIES[0] ?? "Moradia");
   const [discounting, setDiscounting] = useState<Bill | null>(null);
+  const [discountMode, setDiscountMode] = useState<"paid" | "discount">("paid");
+  const [discountInput, setDiscountInput] = useState<string>("");
   const sym = currency === "EUR" ? "€" : "R$";
+
+  const fromBrlInput = (v: number) =>
+    Number((currency === "EUR" ? v / rate : v).toFixed(2));
 
   const list = data.bills
     .filter((b) => billInstallmentNum(b, month) > 0)
@@ -51,6 +56,32 @@ function Page() {
     setEditing(item);
     setEditRecurring(isRecurringBill(item));
     setEditCategory(item.category || CATEGORIES[0] || "Outros");
+  }
+
+  function openDiscountModal(item: Bill) {
+    const existingDiscount = billDiscountInMonth(item, month);
+    setDiscounting(item);
+    if (existingDiscount > 0) {
+      setDiscountMode("paid");
+      const paidVal = Math.max(0, item.amount - existingDiscount);
+      setDiscountInput(String(fromBrlInput(paidVal)));
+    } else {
+      setDiscountMode("paid");
+      setDiscountInput("");
+    }
+  }
+
+  function switchDiscountMode(nextMode: "paid" | "discount") {
+    if (!discounting || nextMode === discountMode) return;
+    const parsed = Number(discountInput.replace(",", "."));
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      const baseDisplay = fromBrlInput(discounting.amount);
+      const converted = Math.max(0, Number((baseDisplay - parsed).toFixed(2)));
+      setDiscountInput(converted > 0 ? String(converted) : "");
+    } else {
+      setDiscountInput("");
+    }
+    setDiscountMode(nextMode);
   }
 
   function saveEdit(e: FormEvent<HTMLFormElement>) {
@@ -78,13 +109,27 @@ function Page() {
     setEditing(null);
   }
 
+  function computeDiscountPreview(bill: Bill) {
+    const parsed = Number(discountInput.replace(",", "."));
+    if (!discountInput.trim() || !Number.isFinite(parsed) || parsed < 0) {
+      return { discountBrl: 0, finalPaidBrl: bill.amount };
+    }
+    const inputBrl = toBrl(parsed);
+    if (discountMode === "paid") {
+      const clampedPaid = Math.max(0, Math.min(bill.amount, inputBrl));
+      const discountBrl = Math.max(0, Math.round((bill.amount - clampedPaid) * 100) / 100);
+      return { discountBrl, finalPaidBrl: clampedPaid };
+    }
+    const discountBrl = Math.max(0, Math.min(bill.amount, inputBrl));
+    const finalPaidBrl = Math.max(0, Math.round((bill.amount - discountBrl) * 100) / 100);
+    return { discountBrl, finalPaidBrl };
+  }
+
   function saveDiscount(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!discounting) return;
-    const fd = new FormData(e.currentTarget);
-    const rawDiscount = Number(fd.get("discount"));
-    const safeDiscount = Number.isFinite(rawDiscount) && rawDiscount > 0 ? toBrl(rawDiscount) : 0;
-    actions.setBillDiscount(discounting.id, month, safeDiscount);
+    const { discountBrl } = computeDiscountPreview(discounting);
+    actions.setBillDiscount(discounting.id, month, discountBrl);
     setDiscounting(null);
   }
 
@@ -180,7 +225,7 @@ function Page() {
                         type="button"
                         aria-label="Registrar desconto no mês"
                         title="Desconto no mês (antecipação)"
-                        onClick={() => setDiscounting(b)}
+                        onClick={() => openDiscountModal(b)}
                         className={`rounded p-1.5 transition-colors hover:bg-accent ${
                           monthDiscount > 0 ? "text-success" : "text-muted-foreground hover:text-foreground"
                         }`}
@@ -233,12 +278,12 @@ function Page() {
             </Field>
             {editRecurring ? (
               <Field label={`Valor mensal (${sym})`}>
-                <input name="amount" type="number" step="0.01" defaultValue={editing.amount} className="vn-input" />
+                <input name="amount" type="number" step="0.01" defaultValue={fromBrlInput(editing.amount)} className="vn-input" />
               </Field>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field label={`Valor da parcela (${sym})`}>
-                  <input name="amount" type="number" step="0.01" defaultValue={editing.amount} className="vn-input" />
+                  <input name="amount" type="number" step="0.01" defaultValue={fromBrlInput(editing.amount)} className="vn-input" />
                 </Field>
                 <Field label="Parcelas (1 = à vista)">
                   <input
@@ -270,27 +315,78 @@ function Page() {
       </Modal>
 
       <Modal open={!!discounting} onClose={() => setDiscounting(null)} title="Desconto no mês por antecipação">
-        {discounting && (
-          <form onSubmit={saveDiscount}>
-            <p className="mb-3 text-xs text-muted-foreground">
-              <strong className="text-foreground">{discounting.desc}</strong> · Parcela base:{" "}
-              <strong className="tabular-nums text-foreground">{brl(discounting.amount, hide)}</strong>. O desconto abate neste mês e no montante restante, sem alterar os valores dos próximos meses.
-            </p>
-            <Field label={`Valor do desconto neste mês (${sym})`}>
-              <input
-                name="discount"
-                type="number"
-                step="0.01"
-                min="0"
-                max={discounting.amount}
-                defaultValue={billDiscountInMonth(discounting, month) || ""}
-                placeholder="0.00"
-                className="vn-input"
-              />
-            </Field>
-            <Btn type="submit" className="w-full">Salvar desconto</Btn>
-          </form>
-        )}
+        {discounting && (() => {
+          const { discountBrl, finalPaidBrl } = computeDiscountPreview(discounting);
+          return (
+            <form onSubmit={saveDiscount}>
+              <p className="mb-3 text-xs text-muted-foreground">
+                <strong className="text-foreground">{discounting.desc}</strong> · Parcela base:{" "}
+                <strong className="tabular-nums text-foreground">{brl(discounting.amount, hide)}</strong>. O desconto abate neste mês e no montante restante, sem alterar os valores dos próximos meses.
+              </p>
+
+              <div className="mb-3 grid grid-cols-2 gap-1.5 rounded-xl bg-muted p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => switchDiscountMode("paid")}
+                  className={`rounded-lg py-1.5 font-medium transition-colors ${
+                    discountMode === "paid"
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Valor que paguei
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchDiscountMode("discount")}
+                  className={`rounded-lg py-1.5 font-medium transition-colors ${
+                    discountMode === "discount"
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Recebi de desconto
+                </button>
+              </div>
+
+              <Field
+                label={
+                  discountMode === "paid"
+                    ? `Quanto você pagou neste mês (${sym})`
+                    : `Valor do desconto recebido (${sym})`
+                }
+              >
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max={fromBrlInput(discounting.amount)}
+                  value={discountInput}
+                  onChange={(e) => setDiscountInput(e.target.value)}
+                  placeholder={discountMode === "paid" ? String(fromBrlInput(discounting.amount)) : "0.00"}
+                  className="vn-input"
+                />
+              </Field>
+
+              <div className="mb-4 grid grid-cols-2 gap-2 rounded-xl border border-border bg-muted/40 p-3 text-xs">
+                <div>
+                  <span className="block text-muted-foreground">Desconto calculado</span>
+                  <strong className="tabular-nums text-sm text-success">
+                    -{brl(discountBrl, hide)}
+                  </strong>
+                </div>
+                <div className="text-right">
+                  <span className="block text-muted-foreground">Novo valor no mês</span>
+                  <strong className="tabular-nums text-sm text-foreground">
+                    {brl(finalPaidBrl, hide)}
+                  </strong>
+                </div>
+              </div>
+
+              <Btn type="submit" className="w-full">Salvar desconto</Btn>
+            </form>
+          );
+        })()}
       </Modal>
 
       {f.modal}
