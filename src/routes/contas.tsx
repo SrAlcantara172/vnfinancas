@@ -16,6 +16,7 @@ import {
   isBillPaid,
   isRecurringBill,
   shortMonthLabel,
+  summary,
   toBrl,
   useVn,
   type Bill,
@@ -44,13 +45,15 @@ export function Page() {
   const [discountInput, setDiscountInput] = useState<string>("");
   const sym = currency === "EUR" ? "€" : "R$";
 
+  const s = summary(data, month);
+
   const fromBrlInput = (v: number) =>
     Number((currency === "EUR" ? v / rate : v).toFixed(2));
 
   const list = data.bills
     .filter((b) => billInstallmentNum(b, month) > 0)
     .sort((a, b) => a.due.slice(8, 10).localeCompare(b.due.slice(8, 10)) || a.desc.localeCompare(b.desc));
-  const pend = list.filter((b) => !isBillPaid(b, month)).reduce((s, b) => s + billEffectiveAmount(b, month), 0);
+  const pend = list.filter((b) => !isBillPaid(b, month)).reduce((acc, b) => acc + billEffectiveAmount(b, month), 0);
 
   function openEdit(item: Bill) {
     setEditing(item);
@@ -61,12 +64,11 @@ export function Page() {
   function openDiscountModal(item: Bill) {
     const existingDiscount = billDiscountInMonth(item, month);
     setDiscounting(item);
+    setDiscountMode("paid");
     if (existingDiscount > 0) {
-      setDiscountMode("paid");
       const paidVal = Math.max(0, item.amount - existingDiscount);
       setDiscountInput(String(fromBrlInput(paidVal)));
     } else {
-      setDiscountMode("paid");
       setDiscountInput("");
     }
   }
@@ -138,6 +140,32 @@ export function Page() {
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">Contas do mês</h1>
         <MonthBar />
+      </div>
+
+      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="vn-card p-4">
+          <p className="text-xs text-muted-foreground">Deveria ter em conta agora</p>
+          <p className={`tabular-nums mt-1 text-xl font-semibold ${s.expectedInAccount < 0 ? "text-destructive" : "text-primary"}`}>
+            {brl(s.expectedInAccount, hide)}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            Renda ({brl(s.income, hide)}) − já pago ({brl(s.paidOutTotal, hide)})
+          </p>
+        </div>
+        <div className="vn-card p-4">
+          <p className="text-xs text-muted-foreground">Contas já pagas no mês</p>
+          <p className="tabular-nums mt-1 text-xl font-semibold text-success">{brl(s.billsPaid, hide)}</p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            Total já baixado (c/ cartões e transf.): {brl(s.paidOutTotal, hide)}
+          </p>
+        </div>
+        <div className="vn-card p-4">
+          <p className="text-xs text-muted-foreground">Ainda falta pagar no mês</p>
+          <p className="tabular-nums mt-1 text-xl font-semibold text-warning">{brl(s.pendingTotal, hide)}</p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            Contas {brl(pend, hide)} + Cartões {brl(s.cardsPending, hide)}
+          </p>
+        </div>
       </div>
 
       <CardBox

@@ -708,27 +708,37 @@ export function summary(d: Data, month: string) {
   const bills = d.bills.filter((b) => billInstallmentNum(b, month) > 0);
   const billsTotal = bills.reduce((s, b) => s + billEffectiveAmount(b, month), 0);
   const billsPending = bills.filter((b) => !isBillPaid(b, month)).reduce((s, b) => s + billEffectiveAmount(b, month), 0);
+  const billsPaid = Math.max(0, Math.round((billsTotal - billsPending) * 100) / 100);
   const cards = invoice(d, null, month);
   const cardsPending = d.cards
     .filter((c) => c.kind !== "meal")
     .reduce((s, c) => s + invoicePending(d, c.id, month), 0);
+  const cardsPaid = Math.max(0, Math.round((cards - cardsPending) * 100) / 100);
   const pendingTotal = billsPending + cardsPending;
   const transfers = d.transfers.filter((t) => t.date.startsWith(month));
   const transfersTotal = transfers.reduce((s, t) => s + t.amount, 0);
   const transfersPending = transfers.filter((t) => !t.done).reduce((s, t) => s + t.amount, 0);
+  const transfersDone = Math.max(0, Math.round((transfersTotal - transfersPending) * 100) / 100);
   const expenses = billsTotal + cards;
+  const paidOutTotal = Math.round((billsPaid + cardsPaid + transfersDone) * 100) / 100;
+  const expectedInAccount = Math.round((income - paidOutTotal) * 100) / 100;
   const piggyTotal = d.investments.reduce((s, inv) => s + inv.amount, 0);
   return {
     income,
     billsTotal,
     billsPending,
+    billsPaid,
     cards,
     cardsPending,
+    cardsPaid,
     pendingTotal,
     expenses,
     transfersTotal,
     transfersPending,
+    transfersDone,
     transfersCount: transfers.length,
+    paidOutTotal,
+    expectedInAccount,
     piggyTotal,
     free: income - expenses - transfersTotal,
   };
