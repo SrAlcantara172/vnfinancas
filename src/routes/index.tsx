@@ -19,11 +19,9 @@ import {
   billEffectiveAmount,
   billInstallmentNum,
   brl,
-  installmentIn,
   invoice,
   isBillPaid,
   isInvoicePaid,
-  isMealCard,
   mealAvailableInMonth,
   monthLabel,
   summary,
@@ -66,7 +64,7 @@ function Page() {
 
   return (
     <>
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-xs text-muted-foreground">{dateLine}</p>
           <h1 className="mt-0.5 text-2xl font-semibold">Boa noite, {firstName}.</h1>
@@ -76,16 +74,16 @@ function Page() {
       </div>
 
       {/* Hero: Deveria ter em conta agora + Projeção de fechamento */}
-      <div className="mb-4 rounded-2xl border border-white/10 bg-card p-5">
+      <div className="vn-card mb-4 rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
             <Wallet className="h-3.5 w-3.5 text-primary" />
-            DEVERIA TER EM CONTA AGORA
+            Deveria ter em conta agora
           </span>
           <span className="tabular-nums">Renda comprometida: {committedPct}%</span>
         </div>
 
-        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-4">
+        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-3">
           <p className={`tabular-nums text-3xl font-bold ${s.expectedInAccount < 0 ? "text-destructive" : "text-foreground"}`}>
             {brl(s.expectedInAccount, hide)}
           </p>
@@ -118,13 +116,13 @@ function Page() {
 
       {/* Cards de resumo */}
       <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="vn-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div className="vn-card rounded-2xl p-4">
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
-              <TrendingUp className="h-3.5 w-3.5 text-success" />
-              Salário / Renda do mês
+              <TrendingUp className="h-3.5 w-3.5 shrink-0 text-success" />
+              <span>Salário / Renda do mês</span>
             </span>
-            <Link to="/rendas" className="inline-flex items-center gap-0.5 text-primary hover:underline">
+            <Link to="/rendas" className="inline-flex shrink-0 items-center gap-0.5 text-primary hover:underline">
               Ver rendas <ChevronRight className="h-3.5 w-3.5" />
             </Link>
           </div>
@@ -132,13 +130,13 @@ function Page() {
           <p className="mt-1 text-xs text-muted-foreground">Entradas registradas</p>
         </div>
 
-        <div className="vn-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div className="vn-card rounded-2xl p-4">
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
-              <Receipt className="h-3.5 w-3.5 text-warning" />
-              Despesas do mês
+              <Receipt className="h-3.5 w-3.5 shrink-0 text-warning" />
+              <span>Despesas do mês</span>
             </span>
-            <Link to="/contas" className="inline-flex items-center gap-0.5 text-primary hover:underline">
+            <Link to="/contas" className="inline-flex shrink-0 items-center gap-0.5 text-primary hover:underline">
               Ver contas <ChevronRight className="h-3.5 w-3.5" />
             </Link>
           </div>
@@ -148,13 +146,13 @@ function Page() {
           </p>
         </div>
 
-        <div className="vn-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div className="vn-card rounded-2xl p-4">
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
-              <PiggyBank className="h-3.5 w-3.5 text-primary" />
-              Cofrinho
+              <PiggyBank className="h-3.5 w-3.5 shrink-0 text-primary" />
+              <span>Cofrinho</span>
             </span>
-            <Link to="/investimentos" className="inline-flex items-center gap-0.5 text-primary hover:underline">
+            <Link to="/investimentos" className="inline-flex shrink-0 items-center gap-0.5 text-primary hover:underline">
               Ver cofrinho <ChevronRight className="h-3.5 w-3.5" />
             </Link>
           </div>
@@ -162,20 +160,20 @@ function Page() {
           <p className="mt-1 text-xs text-muted-foreground">{data.investments.length} aplicação(ões) guardada(s)</p>
         </div>
 
-        <div className="vn-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div className="vn-card rounded-2xl p-4">
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
-              <ArrowLeftRight className="h-3.5 w-3.5 text-muted-foreground" />
-              Transferências / Desejos
+              <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <span>Transferências / Desejos</span>
             </span>
-            <Link to="/transferencias" className="inline-flex items-center gap-0.5 text-primary hover:underline">
+            <Link to="/transferencias" className="inline-flex shrink-0 items-center gap-0.5 text-primary hover:underline">
               Transf. <ChevronRight className="h-3.5 w-3.5" />
             </Link>
           </div>
           <p className="tabular-nums mt-2 text-xl font-semibold">{brl(s.transfersTotal, hide)}</p>
           <p className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
-            <Gift className="h-3 w-3" />
-            {s.transfersCount} transferência(s) · {activeWishes.length} desejo(s)
+            <Gift className="h-3 w-3 shrink-0" />
+            <span>{s.transfersCount} transf. · {activeWishes.length} desejo(s)</span>
           </p>
         </div>
       </div>
@@ -237,15 +235,15 @@ function Page() {
                 return (
                   <div key={c.id} className="rounded-xl border border-border bg-background/40 p-3">
                     <div className="mb-2 flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-sm font-medium">
-                        <CreditCard className="h-4 w-4 text-primary" />
-                        {c.name}
-                        {c.last4 ? <span className="text-xs text-muted-foreground">•••• {c.last4}</span> : null}
+                      <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium">
+                        <CreditCard className="h-4 w-4 shrink-0 text-primary" />
+                        <span className="truncate">{c.name}</span>
+                        {c.last4 ? <span className="shrink-0 text-xs text-muted-foreground">•••• {c.last4}</span> : null}
                       </span>
                       <button
                         type="button"
                         onClick={() => actions.toggleInvoicePaid(c.id, month)}
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${
                           paid ? "bg-success/15 text-success" : "bg-muted text-muted-foreground hover:text-foreground"
                         }`}
                       >
@@ -272,9 +270,9 @@ function Page() {
                 const { available, spent } = mealAvailableInMonth(data, c, month);
                 return (
                   <div key={c.id} className="rounded-xl border border-border bg-background/40 p-3">
-                    <div className="mb-1 flex items-center justify-between text-sm font-medium">
-                      <span>{c.name}</span>
-                      <span className="text-xs text-muted-foreground">Vale-refeição</span>
+                    <div className="mb-1 flex items-center justify-between gap-2 text-sm font-medium">
+                      <span className="truncate">{c.name}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground">Vale-refeição</span>
                     </div>
                     <div className="grid grid-cols-2 gap-2 text-xs">
                       <div>

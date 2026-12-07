@@ -751,7 +751,8 @@ export const brl = (v: number, hide = false) => {
 export const toBrl = (v: number) => Math.round((state.currency === "EUR" ? v * state.rate : v) * 100) / 100;
 export const monthLabel = (m: string) => {
   const [y, mo] = m.split("-").map(Number);
-  return new Date(y!, mo! - 1, 1).toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  const formatted = new Date(y!, mo! - 1, 1).toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  return formatted.replace(/\s+De\s+/i, " de ");
 };
 export const CATEGORIES = ["Moradia", "Alimentação", "Transporte", "Saúde", "Lazer", "Educação", "Assinaturas", "Empréstimo", "Outros"];
 export const INVESTMENT_KINDS = ["Caixinha", "Fundo", "Tesouro / CDB", "Reserva", "Outro"];

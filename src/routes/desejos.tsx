@@ -16,11 +16,13 @@ export const Route = createFileRoute("/desejos")({
 });
 
 function Page() {
-  const { data, hide, currency } = useVn();
+  const { data, hide, currency, rate } = useVn();
   const [openNew, setOpenNew] = useState(false);
   const [depositWish, setDepositWish] = useState<Wish | null>(null);
   const [editWish, setEditWish] = useState<Wish | null>(null);
   const sym = currency === "EUR" ? "€" : "R$";
+
+  const fromBrlInput = (v: number) => Number((currency === "EUR" ? v / rate : v).toFixed(2));
 
   const totalTarget = data.wishes.filter((w) => !w.completed).reduce((s, w) => s + w.targetAmount, 0);
   const totalSaved = data.wishes.filter((w) => !w.completed).reduce((s, w) => s + w.savedAmount, 0);
@@ -83,7 +85,7 @@ function Page() {
 
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold">Lista de Desejos</h1>
           <p className="text-sm text-muted-foreground">Acompanhe quanto já juntou e quanto falta para conquistar cada objetivo.</p>
@@ -94,16 +96,16 @@ function Page() {
       </div>
 
       {/* Resumo dos desejos */}
-      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="vn-card p-4">
+      <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="vn-card rounded-2xl p-4 sm:p-5">
           <p className="text-xs text-muted-foreground">Total dos desejos ativos</p>
           <p className="tabular-nums mt-1 text-xl font-semibold">{brl(totalTarget, hide)}</p>
         </div>
-        <div className="vn-card p-4">
+        <div className="vn-card rounded-2xl p-4 sm:p-5">
           <p className="text-xs text-muted-foreground">Já separado</p>
           <p className="tabular-nums mt-1 text-xl font-semibold text-success">{brl(totalSaved, hide)}</p>
         </div>
-        <div className="vn-card p-4">
+        <div className="vn-card rounded-2xl p-4 sm:p-5">
           <p className="text-xs text-muted-foreground">Quanto falta no total</p>
           <p className="tabular-nums mt-1 text-xl font-semibold text-warning">{brl(totalRemaining, hide)}</p>
         </div>
@@ -148,7 +150,7 @@ function Page() {
                       type="button"
                       aria-label="Editar desejo"
                       onClick={() => setEditWish(w)}
-                      className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                     >
                       <Pencil className="h-4 w-4" />
                     </button>
@@ -156,7 +158,7 @@ function Page() {
                       type="button"
                       aria-label="Excluir desejo"
                       onClick={() => actions.remove("wishes", w.id)}
-                      className="rounded p-1.5 text-muted-foreground hover:text-destructive"
+                      className="rounded p-1.5 text-muted-foreground transition-colors hover:text-destructive"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -245,10 +247,10 @@ function Page() {
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label={`Valor do item (${sym})`}>
-                <input name="targetAmount" type="number" step="0.01" min="0.01" defaultValue={editWish.targetAmount} className="vn-input" required />
+                <input name="targetAmount" type="number" step="0.01" min="0.01" defaultValue={fromBrlInput(editWish.targetAmount)} className="vn-input" required />
               </Field>
               <Field label={`Quanto já tem (${sym})`}>
-                <input name="savedAmount" type="number" step="0.01" min="0" defaultValue={editWish.savedAmount} className="vn-input" required />
+                <input name="savedAmount" type="number" step="0.01" min="0" defaultValue={fromBrlInput(editWish.savedAmount)} className="vn-input" required />
               </Field>
             </div>
             <Field label="Categoria">

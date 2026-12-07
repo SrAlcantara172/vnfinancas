@@ -18,11 +18,13 @@ export const Route = createFileRoute("/rendas")({
 });
 
 function Page() {
-  const { data, month, hide, currency } = useVn();
+  const { data, month, hide, currency, rate } = useVn();
   const f = useForm();
   const [editing, setEditing] = useState<Income | null>(null);
   const [editRecurring, setEditRecurring] = useState(false);
   const sym = currency === "EUR" ? "€" : "R$";
+
+  const fromBrlInput = (v: number) => Number((currency === "EUR" ? v / rate : v).toFixed(2));
 
   const list = data.incomes
     .filter((i) => incomeInMonth(i, month))
@@ -56,8 +58,11 @@ function Page() {
 
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">Rendas</h1>
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold">Rendas</h1>
+          <p className="text-sm text-muted-foreground">Salário e entradas registradas do mês.</p>
+        </div>
         <MonthBar />
       </div>
 
@@ -123,7 +128,7 @@ function Page() {
               <input name="desc" defaultValue={editing.desc} className="vn-input" />
             </Field>
             <Field label={`Valor (${sym})`}>
-              <input name="amount" type="number" step="0.01" defaultValue={editing.amount} className="vn-input" />
+              <input name="amount" type="number" step="0.01" defaultValue={fromBrlInput(editing.amount)} className="vn-input" />
             </Field>
             <Field label={editRecurring ? "Válido a partir do mês" : "Mês"}>
               <input name="month" type="month" defaultValue={editing.month} className="vn-input" />

@@ -1,17 +1,35 @@
 import { X } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+export function Modal({
+  open,
+  onClose,
+  title,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+}) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-background/80 backdrop-blur-sm sm:items-center sm:p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-background/80 backdrop-blur-sm sm:items-center sm:p-4"
+      onClick={onClose}
+    >
       <div
         className="vn-card max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-b-none p-5 sm:rounded-b-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between gap-3">
           <h3 className="font-semibold">{title}</h3>
-          <button type="button" onClick={onClose} aria-label="Fechar" className="rounded p-1 text-muted-foreground hover:text-foreground">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar"
+            className="rounded p-1 text-muted-foreground hover:text-foreground"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -30,7 +48,11 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   );
 }
 
-export function Btn({ children, variant = "primary", ...p }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "ghost" | "success" }) {
+export function Btn({
+  children,
+  variant = "primary",
+  ...p
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "ghost" | "success" }) {
   const v = {
     primary: "bg-primary text-primary-foreground hover:bg-primary/90",
     ghost: "border border-border hover:bg-accent",
@@ -62,7 +84,7 @@ export function CardBox({
   className?: string;
 }) {
   return (
-    <section className={`vn-card p-4 sm:p-5 ${className}`}>
+    <section className={`vn-card rounded-2xl p-4 sm:p-5 ${className}`}>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <h3 className="font-semibold">{title}</h3>
@@ -70,7 +92,11 @@ export function CardBox({
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {action}
-          {icon && <span className="grid h-8 w-8 place-items-center rounded-md border border-border text-muted-foreground">{icon}</span>}
+          {icon && (
+            <span className="grid h-8 w-8 place-items-center rounded-md border border-border text-muted-foreground">
+              {icon}
+            </span>
+          )}
         </div>
       </div>
       {children}
@@ -79,5 +105,9 @@ export function CardBox({
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">{children}</p>;
+  return (
+    <p className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+      {children}
+    </p>
+  );
 }

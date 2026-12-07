@@ -45,8 +45,11 @@ function Page() {
 
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">Cartões e Faturas</h1>
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold">Cartões e Faturas</h1>
+          <p className="text-sm text-muted-foreground">Limite, faturas do mês, vale-refeição e compras lançadas.</p>
+        </div>
         <MonthBar />
       </div>
 
@@ -66,7 +69,7 @@ function Page() {
                   type="button"
                   aria-label="Excluir cartão"
                   onClick={() => actions.remove("cards", c.id)}
-                  className="rounded p-1 text-muted-foreground hover:text-destructive"
+                  className="rounded p-1.5 text-muted-foreground transition-colors hover:text-destructive"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -104,7 +107,7 @@ function Page() {
                     type="button"
                     aria-label="Excluir cartão"
                     onClick={() => actions.remove("cards", c.id)}
-                    className="rounded p-1 text-muted-foreground hover:text-destructive"
+                    className="rounded p-1.5 text-muted-foreground transition-colors hover:text-destructive"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -144,20 +147,20 @@ function Page() {
               const paid = isPurchasePaid(p, month);
               return (
                 <li key={p.id} className="flex items-center justify-between gap-3 py-3">
-                  <div>
-                    <p className={`text-sm ${paid ? "text-muted-foreground line-through" : ""}`}>{p.desc}</p>
+                  <div className="min-w-0">
+                    <p className={`truncate text-sm ${paid ? "text-muted-foreground line-through" : ""}`}>{p.desc}</p>
                     <p className="text-xs text-muted-foreground">
                       {card?.name} · {p.category}
                       {p.recurring ? " · assinatura mensal" : p.installments > 1 ? ` · ${monthDiffLabel(p.month, month)}/${p.installments}` : ""}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     <span className="tabular-nums text-sm font-medium">{brl(val, hide)}</span>
                     <button
                       type="button"
                       aria-label="Excluir compra"
                       onClick={() => actions.remove("purchases", p.id)}
-                      className="rounded p-1 text-muted-foreground hover:text-destructive"
+                      className="rounded p-1.5 text-muted-foreground transition-colors hover:text-destructive"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -177,17 +180,17 @@ function Page() {
                 const card = data.cards.find((c) => c.id === p.cardId);
                 return (
                   <li key={p.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-                    <div>
-                      <p>{p.desc}</p>
+                    <div className="min-w-0">
+                      <p className="truncate">{p.desc}</p>
                       <p className="text-xs text-muted-foreground">{card?.name}</p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2">
                       <span className="tabular-nums font-medium text-warning">{brl(p.amount, hide)}</span>
                       <button
                         type="button"
                         aria-label="Excluir gasto"
                         onClick={() => actions.remove("purchases", p.id)}
-                        className="rounded p-1 text-muted-foreground hover:text-destructive"
+                        className="rounded p-1.5 text-muted-foreground transition-colors hover:text-destructive"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>

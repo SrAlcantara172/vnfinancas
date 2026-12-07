@@ -78,7 +78,7 @@ function Page() {
 
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold">Investimentos</h1>
           <p className="text-sm text-muted-foreground">Seu cofrinho acumulado em caixinhas, fundos e reservas.</p>
@@ -97,7 +97,7 @@ function Page() {
 
       {/* Card Resumo Cofrinho */}
       <div
-        className="mb-4 rounded-2xl border border-white/10 p-5"
+        className="vn-card mb-4 rounded-2xl p-4 sm:p-5"
         style={{
           background: "radial-gradient(90% 120% at 100% 0%, rgba(34, 197, 94, 0.14) 0%, rgba(56, 189, 248, 0.08) 45%, var(--card) 100%)",
         }}
@@ -162,7 +162,7 @@ function Page() {
                       type="button"
                       aria-label="Excluir movimentação"
                       onClick={() => actions.remove("investments", inv.id)}
-                      className="rounded p-1 text-muted-foreground hover:text-destructive"
+                      className="rounded p-1.5 text-muted-foreground transition-colors hover:text-destructive"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
