@@ -1,12 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Check, Pencil, Plus, Repeat, Trash2 } from "lucide-react";
+import { BadgePercent, Check, Pencil, Plus, Repeat, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Shell, MonthBar, useForm } from "@/components/vn/shell";
 import { Btn, CardBox, Empty, Field, Modal } from "@/components/vn/ui";
 import {
   actions,
+  billDiscountInMonth,
+  billEffectiveAmount,
   billEndMonth,
   billInstallmentNum,
+  billRemainingAmount,
+  billTotalDiscounts,
   brl,
   CATEGORIES,
   isBillPaid,
@@ -35,12 +39,13 @@ function Page() {
   const [editing, setEditing] = useState<Bill | null>(null);
   const [editRecurring, setEditRecurring] = useState(false);
   const [editCategory, setEditCategory] = useState<string>(CATEGORIES[0] ?? "Moradia");
+  const [discounting, setDiscounting] = useState<Bill | null>(null);
   const sym = currency === "EUR" ? "€" : "R$";
 
   const list = data.bills
     .filter((b) => billInstallmentNum(b, month) > 0)
     .sort((a, b) => a.due.slice(8, 10).localeCompare(b.due.slice(8, 10)) || a.desc.localeCompare(b.desc));
-  const pend = list.filter((b) => !isBillPaid(b, month)).reduce((s, b) => s + b.amount, 0);
+  const pend = list.filter((b) => !isBillPaid(b, month)).reduce((s, b) => s + billEffectiveAmount(b, month), 0);
 
   function openEdit(item: Bill) {
     setEditing(item);
@@ -73,6 +78,16 @@ function Page() {
     setEditing(null);
   }
 
+  function saveDiscount(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!discounting) return;
+    const fd = new FormData(e.currentTarget);
+    const rawDiscount = Number(fd.get("discount"));
+    const safeDiscount = Number.isFinite(rawDiscount) && rawDiscount > 0 ? toBrl(rawDiscount) : 0;
+    actions.setBillDiscount(discounting.id, month, safeDiscount);
+    setDiscounting(null);
+  }
+
   return (
     <>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -97,6 +112,10 @@ function Page() {
               const endYm = billEndMonth(b);
               const endLabel = endYm ? shortMonthLabel(endYm) : null;
               const paid = isBillPaid(b, month);
+              const monthDiscount = billDiscountInMonth(b, month);
+              const effectiveAmt = billEffectiveAmount(b, month);
+              const totalSaved = billTotalDiscounts(b);
+              const remainingAmt = billRemainingAmount(b, month);
 
               return (
                 <li
@@ -119,21 +138,34 @@ function Page() {
                           {currentNum}/{count} · acaba em {endLabel}
                         </span>
                       )}
+                      {monthDiscount > 0 && (
+                        <span className="tabular-nums rounded bg-success/15 px-1.5 py-0.5 text-[11px] font-medium text-success">
+                          -{brl(monthDiscount, hide)} no mês
+                        </span>
+                      )}
                     </p>
                     <p className="tabular-nums text-xs text-muted-foreground">
                       {b.category} · dia {dueDay}
                       {!isSub && count > 1
-                        ? ` · total ${brl(b.amount * count, hide)}`
+                        ? ` · restante ${brl(remainingAmt, hide)} (de ${brl(b.amount * count, hide)})`
                         : !isSub
                           ? ` · vence ${b.due.split("-").reverse().join("/")}`
                           : ""}
+                      {totalSaved > 0 ? ` · economizado ${brl(totalSaved, hide)}` : ""}
                     </p>
                   </div>
 
                   <div className="flex items-center justify-between gap-2.5 sm:justify-end">
-                    <span className={`tabular-nums text-sm font-medium transition-colors duration-200 ${paid ? "text-success" : ""}`}>
-                      {brl(b.amount, hide)}
-                    </span>
+                    <div className="text-right">
+                      <span className={`tabular-nums text-sm font-medium transition-colors duration-200 ${paid ? "text-success" : ""}`}>
+                        {brl(effectiveAmt, hide)}
+                      </span>
+                      {monthDiscount > 0 && (
+                        <span className="tabular-nums ml-1.5 text-[11px] text-muted-foreground line-through">
+                          {brl(b.amount, hide)}
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
@@ -143,6 +175,17 @@ function Page() {
                         }`}
                       >
                         {paid ? <span className="inline-flex items-center gap-1"><Check className="h-3 w-3" />Pago</span> : "Pendente"}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Registrar desconto no mês"
+                        title="Desconto no mês (antecipação)"
+                        onClick={() => setDiscounting(b)}
+                        className={`rounded p-1.5 transition-colors hover:bg-accent ${
+                          monthDiscount > 0 ? "text-success" : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <BadgePercent className="h-4 w-4" />
                       </button>
                       <button
                         type="button"
@@ -222,6 +265,30 @@ function Page() {
               Repetir todo mês (mensal, independente da categoria)
             </label>
             <Btn type="submit" className="w-full">Salvar alterações</Btn>
+          </form>
+        )}
+      </Modal>
+
+      <Modal open={!!discounting} onClose={() => setDiscounting(null)} title="Desconto no mês por antecipação">
+        {discounting && (
+          <form onSubmit={saveDiscount}>
+            <p className="mb-3 text-xs text-muted-foreground">
+              <strong className="text-foreground">{discounting.desc}</strong> · Parcela base:{" "}
+              <strong className="tabular-nums text-foreground">{brl(discounting.amount, hide)}</strong>. O desconto abate neste mês e no montante restante, sem alterar os valores dos próximos meses.
+            </p>
+            <Field label={`Valor do desconto neste mês (${sym})`}>
+              <input
+                name="discount"
+                type="number"
+                step="0.01"
+                min="0"
+                max={discounting.amount}
+                defaultValue={billDiscountInMonth(discounting, month) || ""}
+                placeholder="0.00"
+                className="vn-input"
+              />
+            </Field>
+            <Btn type="submit" className="w-full">Salvar desconto</Btn>
           </form>
         )}
       </Modal>

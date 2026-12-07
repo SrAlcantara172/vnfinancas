@@ -12,7 +12,9 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as CartoesRouteImport } from './routes/cartoes'
 import { Route as ContasRouteImport } from './routes/contas'
+import { Route as DesejosRouteImport } from './routes/desejos'
 import { Route as IntegracaoRouteImport } from './routes/integracao'
+import { Route as InvestimentosRouteImport } from './routes/investimentos'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as RendasRouteImport } from './routes/rendas'
 import { Route as TransferenciasRouteImport } from './routes/transferencias'
@@ -32,9 +34,19 @@ const ContasRoute = ContasRouteImport.update({
   path: '/contas',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DesejosRoute = DesejosRouteImport.update({
+  id: '/desejos',
+  path: '/desejos',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const IntegracaoRoute = IntegracaoRouteImport.update({
   id: '/integracao',
   path: '/integracao',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InvestimentosRoute = InvestimentosRouteImport.update({
+  id: '/investimentos',
+  path: '/investimentos',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -57,7 +69,9 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/cartoes': typeof CartoesRoute
   '/contas': typeof ContasRoute
+  '/desejos': typeof DesejosRoute
   '/integracao': typeof IntegracaoRoute
+  '/investimentos': typeof InvestimentosRoute
   '/login': typeof LoginRoute
   '/rendas': typeof RendasRoute
   '/transferencias': typeof TransferenciasRoute
@@ -66,7 +80,9 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/cartoes': typeof CartoesRoute
   '/contas': typeof ContasRoute
+  '/desejos': typeof DesejosRoute
   '/integracao': typeof IntegracaoRoute
+  '/investimentos': typeof InvestimentosRoute
   '/login': typeof LoginRoute
   '/rendas': typeof RendasRoute
   '/transferencias': typeof TransferenciasRoute
@@ -76,7 +92,9 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/cartoes': typeof CartoesRoute
   '/contas': typeof ContasRoute
+  '/desejos': typeof DesejosRoute
   '/integracao': typeof IntegracaoRoute
+  '/investimentos': typeof InvestimentosRoute
   '/login': typeof LoginRoute
   '/rendas': typeof RendasRoute
   '/transferencias': typeof TransferenciasRoute
@@ -87,7 +105,9 @@ export interface FileRouteTypes {
     | '/'
     | '/cartoes'
     | '/contas'
+    | '/desejos'
     | '/integracao'
+    | '/investimentos'
     | '/login'
     | '/rendas'
     | '/transferencias'
@@ -96,7 +116,9 @@ export interface FileRouteTypes {
     | '/'
     | '/cartoes'
     | '/contas'
+    | '/desejos'
     | '/integracao'
+    | '/investimentos'
     | '/login'
     | '/rendas'
     | '/transferencias'
@@ -105,7 +127,9 @@ export interface FileRouteTypes {
     | '/'
     | '/cartoes'
     | '/contas'
+    | '/desejos'
     | '/integracao'
+    | '/investimentos'
     | '/login'
     | '/rendas'
     | '/transferencias'
@@ -115,7 +139,9 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   CartoesRoute: typeof CartoesRoute
   ContasRoute: typeof ContasRoute
+  DesejosRoute: typeof DesejosRoute
   IntegracaoRoute: typeof IntegracaoRoute
+  InvestimentosRoute: typeof InvestimentosRoute
   LoginRoute: typeof LoginRoute
   RendasRoute: typeof RendasRoute
   TransferenciasRoute: typeof TransferenciasRoute
@@ -144,11 +170,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ContasRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/desejos': {
+      id: '/desejos'
+      path: '/desejos'
+      fullPath: '/desejos'
+      preLoaderRoute: typeof DesejosRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/integracao': {
       id: '/integracao'
       path: '/integracao'
       fullPath: '/integracao'
       preLoaderRoute: typeof IntegracaoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/investimentos': {
+      id: '/investimentos'
+      path: '/investimentos'
+      fullPath: '/investimentos'
+      preLoaderRoute: typeof InvestimentosRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -179,7 +219,9 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   CartoesRoute: CartoesRoute,
   ContasRoute: ContasRoute,
+  DesejosRoute: DesejosRoute,
   IntegracaoRoute: IntegracaoRoute,
+  InvestimentosRoute: InvestimentosRoute,
   LoginRoute: LoginRoute,
   RendasRoute: RendasRoute,
   TransferenciasRoute: TransferenciasRoute,

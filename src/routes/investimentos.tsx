@@ -51,7 +51,7 @@ function Page() {
       kind,
       amount: toBrl(raw),
       month: targetMonth,
-      note: note || undefined,
+      ...(note ? { note } : {}),
     });
     setOpenAdd(false);
   }

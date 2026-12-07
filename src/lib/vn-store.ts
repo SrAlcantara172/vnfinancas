@@ -19,6 +19,7 @@ export type Bill = {
   installments?: number;
   recurring?: boolean;
   paidMonths?: Record<string, boolean>;
+  discountsByMonth?: Record<string, number>;
 };
 export type Transfer = { id: string; person: string; amount: number; date: string; done: boolean };
 export type CardKind = "credit" | "meal";
@@ -32,6 +33,7 @@ export type Card = {
   last4?: string;
   kind?: CardKind;
   paidInvoices?: Record<string, boolean>;
+  mealAdjustmentsByMonth?: Record<string, number>;
 };
 export type Purchase = {
   id: string;
@@ -120,7 +122,9 @@ const COL: Record<string, string> = {
   closingDay: "closing_day",
   invoiceMonth: "invoice_month",
   paidInvoices: "paid_invoices",
+  mealAdjustmentsByMonth: "meal_adjustments_by_month",
   paidMonths: "paid_months",
+  discountsByMonth: "discounts_by_month",
   cardId: "card_id",
   targetAmount: "target_amount",
   savedAmount: "saved_amount",
@@ -129,61 +133,95 @@ const toDb = (o: object) =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => [COL[k] ?? k, v]));
 
 const fromIncome = (r: Row): Income => ({
-  id: r.id,
-  desc: r.description,
-  amount: Number(r.amount),
-  month: r.month,
-  recurring: Boolean(r.recurring) || /sal[aá]rio/i.test(String(r.description ?? "")),
+  id: String(r["id"] ?? ""),
+  desc: String(r["description"] ?? ""),
+  amount: Number(r["amount"] ?? 0),
+  month: String(r["month"] ?? ""),
+  recurring: Boolean(r["recurring"]) || /sal[aá]rio/i.test(String(r["description"] ?? "")),
 });
+
 const fromBill = (r: Row): Bill => ({
-  id: r.id,
-  desc: r.description,
-  amount: Number(r.amount),
-  category: r.category,
-  due: r.due,
-  paid: r.paid,
-  installments: r.installments ? Number(r.installments) : 1,
-  recurring: Boolean(r.recurring) || r.category === "Assinaturas",
-  paidMonths: r.paid_months && typeof r.paid_months === "object" ? r.paid_months : {},
+  id: String(r["id"] ?? ""),
+  desc: String(r["description"] ?? ""),
+  amount: Number(r["amount"] ?? 0),
+  category: String(r["category"] ?? "Outros"),
+  due: String(r["due"] ?? ""),
+  paid: Boolean(r["paid"]),
+  installments: r["installments"] ? Number(r["installments"]) : 1,
+  recurring: Boolean(r["recurring"]) || r["category"] === "Assinaturas",
+  paidMonths:
+    r["paid_months"] && typeof r["paid_months"] === "object"
+      ? (r["paid_months"] as Record<string, boolean>)
+      : {},
+  discountsByMonth:
+    r["discounts_by_month"] && typeof r["discounts_by_month"] === "object"
+      ? (r["discounts_by_month"] as Record<string, number>)
+      : {},
 });
-const fromTransfer = (r: Row): Transfer => ({ id: r.id, person: r.person, amount: Number(r.amount), date: r.date, done: r.done });
-const fromCard = (r: Row): Card => ({
-  id: r.id,
-  name: r.name,
-  limit: Number(r.credit_limit),
-  dueDay: r.due_day,
-  closingDay: r.closing_day ?? 28,
-  invoiceMonth: r.invoice_month ?? undefined,
-  last4: r.last4 ?? undefined,
-  kind: r.kind === "meal" ? "meal" : "credit",
-  paidInvoices: r.paid_invoices && typeof r.paid_invoices === "object" ? r.paid_invoices : {},
+
+const fromTransfer = (r: Row): Transfer => ({
+  id: String(r["id"] ?? ""),
+  person: String(r["person"] ?? ""),
+  amount: Number(r["amount"] ?? 0),
+  date: String(r["date"] ?? ""),
+  done: Boolean(r["done"]),
 });
+
+const fromCard = (r: Row): Card => {
+  const card: Card = {
+    id: String(r["id"] ?? ""),
+    name: String(r["name"] ?? ""),
+    limit: Number(r["credit_limit"] ?? 0),
+    dueDay: Number(r["due_day"] ?? 10),
+    closingDay: r["closing_day"] != null ? Number(r["closing_day"]) : 28,
+    kind: r["kind"] === "meal" ? "meal" : "credit",
+    paidInvoices:
+      r["paid_invoices"] && typeof r["paid_invoices"] === "object"
+        ? (r["paid_invoices"] as Record<string, boolean>)
+        : {},
+  };
+  if (r["invoice_month"] != null) card.invoiceMonth = String(r["invoice_month"]);
+  if (r["last4"] != null) card.last4 = String(r["last4"]);
+  if (r["meal_adjustments_by_month"] && typeof r["meal_adjustments_by_month"] === "object") {
+    card.mealAdjustmentsByMonth = r["meal_adjustments_by_month"] as Record<string, number>;
+  }
+  return card;
+};
+
 const fromPurchase = (r: Row): Purchase => ({
-  id: r.id,
-  cardId: r.card_id,
-  desc: r.description,
-  amount: Number(r.amount),
-  installments: r.installments,
-  month: r.month,
-  category: r.category,
-  recurring: Boolean(r.recurring),
-  paidMonths: r.paid_months && typeof r.paid_months === "object" ? r.paid_months : {},
+  id: String(r["id"] ?? ""),
+  cardId: String(r["card_id"] ?? ""),
+  desc: String(r["description"] ?? ""),
+  amount: Number(r["amount"] ?? 0),
+  installments: Number(r["installments"] ?? 1),
+  month: String(r["month"] ?? ""),
+  category: String(r["category"] ?? "Outros"),
+  recurring: Boolean(r["recurring"]),
+  paidMonths:
+    r["paid_months"] && typeof r["paid_months"] === "object"
+      ? (r["paid_months"] as Record<string, boolean>)
+      : {},
 });
-const fromInvestment = (r: Row): Investment => ({
-  id: r.id,
-  name: r.name,
-  kind: r.kind || "Caixinha",
-  amount: Number(r.amount),
-  month: r.month,
-  note: r.note ?? undefined,
-});
+
+const fromInvestment = (r: Row): Investment => {
+  const inv: Investment = {
+    id: String(r["id"] ?? ""),
+    name: String(r["name"] ?? ""),
+    kind: String(r["kind"] || "Caixinha"),
+    amount: Number(r["amount"] ?? 0),
+    month: String(r["month"] ?? ""),
+  };
+  if (r["note"] != null) inv.note = String(r["note"]);
+  return inv;
+};
+
 const fromWish = (r: Row): Wish => ({
-  id: r.id,
-  title: r.title,
-  targetAmount: Number(r.target_amount),
-  savedAmount: Number(r.saved_amount),
-  category: r.category || "Outros",
-  completed: Boolean(r.completed),
+  id: String(r["id"] ?? ""),
+  title: String(r["title"] ?? ""),
+  targetAmount: Number(r["target_amount"] ?? 0),
+  savedAmount: Number(r["saved_amount"] ?? 0),
+  category: String(r["category"] || "Outros"),
+  completed: Boolean(r["completed"]),
 });
 
 async function loadData() {
@@ -381,6 +419,25 @@ export const actions = {
     else delete nextMap[month];
     actions.update("bills", billId, { paidMonths: nextMap, paid: nextPaid });
   },
+  setBillDiscount(billId: string, month: string, discountAmount: number) {
+    const bill = state.data.bills.find((b) => b.id === billId);
+    if (!bill) return;
+    const clamped = Math.max(0, Math.min(bill.amount, Math.round(discountAmount * 100) / 100));
+    const nextMap: Record<string, number> = { ...(bill.discountsByMonth ?? {}) };
+    if (clamped > 0) nextMap[month] = clamped;
+    else delete nextMap[month];
+    actions.update("bills", billId, { discountsByMonth: nextMap });
+  },
+  setMealMonthBalance(cardId: string, month: string, actualAvailableBrl: number) {
+    const card = state.data.cards.find((c) => c.id === cardId);
+    if (!card || card.kind !== "meal") return;
+    const base = mealAvailableInMonth(state.data, card, month, false);
+    const diff = Math.round((actualAvailableBrl - base.available) * 100) / 100;
+    const nextMap: Record<string, number> = { ...(card.mealAdjustmentsByMonth ?? {}) };
+    if (Math.abs(diff) >= 0.005) nextMap[month] = diff;
+    else delete nextMap[month];
+    actions.update("cards", cardId, { mealAdjustmentsByMonth: nextMap });
+  },
   togglePurchasePaid(purchaseId: string, month: string) {
     const purchase = state.data.purchases.find((p) => p.id === purchaseId);
     if (!purchase) return;
@@ -448,6 +505,7 @@ export const actions = {
       installments: 1,
       recurring: false,
       paidMonths: { [debitMonth]: true },
+      discountsByMonth: {},
     };
 
     if (p.recurring) {
@@ -519,6 +577,32 @@ export function isBillPaid(b: Bill, month: string): boolean {
   }
   return Boolean(b.paid) && b.due.startsWith(month);
 }
+export function billDiscountInMonth(b: Bill, month: string): number {
+  const raw = Number(b.discountsByMonth?.[month] ?? 0);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.min(b.amount, Math.round(raw * 100) / 100);
+}
+export function billEffectiveAmount(b: Bill, month: string): number {
+  return Math.max(0, Math.round((b.amount - billDiscountInMonth(b, month)) * 100) / 100);
+}
+export function billTotalDiscounts(b: Bill): number {
+  const vals = Object.values(b.discountsByMonth ?? {});
+  const sum = vals.reduce((acc, v) => acc + (Number.isFinite(Number(v)) ? Math.max(0, Number(v)) : 0), 0);
+  return Math.round(sum * 100) / 100;
+}
+export function billRemainingAmount(b: Bill, month: string): number {
+  if (isRecurringBill(b)) return billEffectiveAmount(b, month);
+  const count = b.installments && b.installments > 1 ? b.installments : 1;
+  if (count <= 1) return isBillPaid(b, month) ? 0 : billEffectiveAmount(b, month);
+  const originalTotal = Math.round(b.amount * count * 100) / 100;
+  const currentNum = billInstallmentNum(b, month);
+  const paidInstallmentsCount = currentNum > 0
+    ? (isBillPaid(b, month) ? currentNum : Math.max(0, currentNum - 1))
+    : 0;
+  const paidPrincipal = Math.round(paidInstallmentsCount * b.amount * 100) / 100;
+  const discountSaved = billTotalDiscounts(b);
+  return Math.max(0, Math.round((originalTotal - paidPrincipal - discountSaved) * 100) / 100);
+}
 export function isPurchasePaid(p: Purchase, month: string): boolean {
   return Boolean(p.paidMonths?.[month]);
 }
@@ -579,7 +663,12 @@ export function mealSpentInMonth(d: Data, cardId: string, month: string) {
     .filter((p) => p.cardId === cardId && p.month === month)
     .reduce((s, p) => s + p.amount, 0);
 }
-export function mealAvailableInMonth(d: Data, card: Card, month: string): { available: number; carryover: number; spent: number; budget: number } {
+export function mealAvailableInMonth(
+  d: Data,
+  card: Card,
+  month: string,
+  includeAdjustment = true,
+): { available: number; carryover: number; spent: number; budget: number } {
   const baseRecharge = card.limit;
   const monthsToWalk = Array.from(new Set(
     d.purchases
@@ -592,7 +681,8 @@ export function mealAvailableInMonth(d: Data, card: Card, month: string): { avai
     let cursor = monthsToWalk[0]!;
     while (cursor < month) {
       const spentPrev = mealSpentInMonth(d, card.id, cursor);
-      const availPrev = baseRecharge + carryover - spentPrev;
+      const adjPrev = Number(card.mealAdjustmentsByMonth?.[cursor] ?? 0);
+      const availPrev = baseRecharge + carryover - spentPrev + (Number.isFinite(adjPrev) ? adjPrev : 0);
       carryover = Math.max(0, Math.round(availPrev * 100) / 100);
       cursor = addMonths(cursor, 1);
     }
@@ -600,7 +690,9 @@ export function mealAvailableInMonth(d: Data, card: Card, month: string): { avai
 
   const spent = mealSpentInMonth(d, card.id, month);
   const budget = Math.round((baseRecharge + carryover) * 100) / 100;
-  const available = Math.round((budget - spent) * 100) / 100;
+  const rawAvailable = Math.round((budget - spent) * 100) / 100;
+  const monthAdj = includeAdjustment ? Number(card.mealAdjustmentsByMonth?.[month] ?? 0) : 0;
+  const available = Math.round((rawAvailable + (Number.isFinite(monthAdj) ? monthAdj : 0)) * 100) / 100;
   return { available, carryover, spent, budget };
 }
 export function usedLimit(d: Data, cardId: string, month: string) {
@@ -614,8 +706,8 @@ export function usedLimit(d: Data, cardId: string, month: string) {
 export function summary(d: Data, month: string) {
   const income = d.incomes.filter((i) => incomeInMonth(i, month)).reduce((s, i) => s + i.amount, 0);
   const bills = d.bills.filter((b) => billInstallmentNum(b, month) > 0);
-  const billsTotal = bills.reduce((s, b) => s + b.amount, 0);
-  const billsPending = bills.filter((b) => !isBillPaid(b, month)).reduce((s, b) => s + b.amount, 0);
+  const billsTotal = bills.reduce((s, b) => s + billEffectiveAmount(b, month), 0);
+  const billsPending = bills.filter((b) => !isBillPaid(b, month)).reduce((s, b) => s + billEffectiveAmount(b, month), 0);
   const cards = invoice(d, null, month);
   const cardsPending = d.cards
     .filter((c) => c.kind !== "meal")

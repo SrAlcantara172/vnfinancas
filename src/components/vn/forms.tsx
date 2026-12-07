@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { z } from "zod";
-import { actions, uid, toBrl, CATEGORIES, useVn, type CardKind } from "@/lib/vn-store";
+import { actions, uid, toBrl, CATEGORIES, useVn, type Card, type CardKind } from "@/lib/vn-store";
 import { Btn, Field, Modal } from "./ui";
 
 export type FormKind = "income" | "bill" | "transfer" | "card" | "purchase";
@@ -22,6 +22,7 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
   const [recurring, setRecurring] = useState(false);
   const [incomeRecurring, setIncomeRecurring] = useState(true);
   const [billCategory, setBillCategory] = useState<string>(CATEGORIES[0] ?? "Moradia");
+  const [billMonthly, setBillMonthly] = useState(false);
   if (!kind) return null;
 
   const sym = currency === "EUR" ? "€" : "R$";
@@ -42,6 +43,7 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
         | "category"
         | "due"
         | "paid"
+        | "recurring"
         | "person"
         | "date"
         | "name"
@@ -84,6 +86,7 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
           installments,
           recurring: isRec,
           paidMonths: isPaid ? { [dueMonth]: true } : {},
+          discountsByMonth: {},
         });
       }
       if (kind === "transfer") {
@@ -104,18 +107,20 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
           : f.invoiceMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(f.invoiceMonth)
             ? f.invoiceMonth
             : month;
-        actions.add("cards", {
+        const cleanLast4 = f.last4?.trim()
+          ? z.string().regex(/^\d{4}$/, "Informe os 4 últimos dígitos do cartão").parse(f.last4.trim())
+          : undefined;
+        const cardPayload: Card = {
           id: uid(),
           name: text.parse(f.name),
           limit: toBrl(money.parse(f.limit)),
           dueDay,
           closingDay,
-          invoiceMonth,
           kind: cardKind,
-          last4: f.last4?.trim()
-            ? z.string().regex(/^\d{4}$/, "Informe os 4 últimos dígitos do cartão").parse(f.last4.trim())
-            : undefined,
-        });
+        };
+        if (invoiceMonth) cardPayload.invoiceMonth = invoiceMonth;
+        if (cleanLast4) cardPayload.last4 = cleanLast4;
+        actions.add("cards", cardPayload);
       }
       if (kind === "purchase") {
         if (!f.cardId) throw new Error("Cadastre um cartão primeiro");
@@ -139,6 +144,7 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
       setCardKind("credit");
       setSelectedCardId("");
       setBillCategory(CATEGORIES[0] ?? "Moradia");
+      setBillMonthly(false);
       onClose();
     } catch (x) {
       setErr(x instanceof z.ZodError ? x.issues[0]?.message ?? "Dados inválidos" : (x as Error).message);

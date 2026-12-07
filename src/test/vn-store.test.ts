@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { installmentIn, usedLimit, type Data } from "@/lib/vn-store";
 
 const p = { id: "1", cardId: "c", desc: "TV", amount: 1200, installments: 3, month: "2026-11", category: "Outros" };
-const d: Data = { incomes: [], bills: [], transfers: [], cards: [], purchases: [p] };
+const d: Data = { incomes: [], bills: [], transfers: [], cards: [], purchases: [p], investments: [], wishes: [] };
 describe("parcelamento", () => {
   it("divide em parcelas nos meses futuros", () => {
     expect(installmentIn(p, "2026-11")).toBe(400);

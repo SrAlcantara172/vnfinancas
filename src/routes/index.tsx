@@ -7,6 +7,7 @@ import { CardBox, Empty } from "@/components/vn/ui";
 import {
   actions,
   addMonths,
+  billEffectiveAmount,
   billInstallmentNum,
   brl,
   installmentIn,
@@ -153,7 +154,7 @@ function Overview() {
     .filter((b) => billInstallmentNum(b, month) > 0)
     .forEach((b) => {
       const cat = b.category || "Outros";
-      cats[cat] = (cats[cat] ?? 0) + b.amount;
+      cats[cat] = (cats[cat] ?? 0) + billEffectiveAmount(b, month);
     });
   data.purchases
     .filter((p) => !isMealCard(data, p.cardId))
@@ -172,6 +173,7 @@ function Overview() {
   }
   const pie = Object.entries(cats)
     .map(([name, value]) => ({ name, value }))
+    .filter((item) => item.value > 0)
     .sort((a, b) => b.value - a.value);
 
   const bars = Array.from({ length: 6 }, (_, i) => {
@@ -184,7 +186,6 @@ function Overview() {
     };
   });
 
-  // Parcelas futuras + assinaturas recorrentes no cartão nos próximos meses
   const futureInstallments = data.purchases
     .filter((p) => !isMealCard(data, p.cardId) && !p.recurring)
     .flatMap((p) =>
@@ -220,7 +221,7 @@ function Overview() {
 
   const billDues = data.bills
     .filter((b) => billInstallmentNum(b, month) > 0 && b.due.startsWith(month) && !isBillPaid(b, month))
-    .map((b) => ({ id: b.id, name: b.desc, date: new Date(b.due + "T00:00"), v: b.amount }))
+    .map((b) => ({ id: b.id, name: b.desc, date: new Date(b.due + "T00:00"), v: billEffectiveAmount(b, month) }))
     .filter((x) => inRange(x.date));
 
   const cardDues = data.cards
@@ -282,7 +283,6 @@ function Overview() {
         <MonthBar />
       </div>
 
-      {/* Cartão Hero de Saldo Livre */}
       <div
         className="mb-4 rounded-2xl border border-white/10 p-5 transition-all duration-200 sm:p-6"
         style={{
@@ -328,7 +328,6 @@ function Overview() {
         </p>
       </div>
 
-      {/* 4 Cards Secundários */}
       <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat
           label="Salário / Renda do mês"
