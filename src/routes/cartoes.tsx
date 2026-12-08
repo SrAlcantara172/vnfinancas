@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Pencil, Plus, Trash2, Utensils } from "lucide-react";
+import { Check, Pencil, Plus, Trash2, Utensils } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Shell, MonthBar, useForm } from "@/components/vn/shell";
 import { Btn, CardBox, Empty, Field, Modal } from "@/components/vn/ui";
@@ -37,26 +37,39 @@ export const Route = createFileRoute("/cartoes")({
 function Page() {
   const { data, month, hide, currency, rate } = useVn();
   const f = useForm();
+  const [editingCard, setEditingCard] = useState<Card | null>(null);
   const [editingMeal, setEditingMeal] = useState<{ card: Card; currentAvailable: number } | null>(null);
   const [editingPurchase, setEditingPurchase] = useState<Purchase | null>(null);
-  const [selectedCardFilter, setSelectedCardFilter] = useState<string>("all");
   const sym = currency === "EUR" ? "€" : "R$";
 
   const fromBrlInput = (v: number) => Number((currency === "EUR" ? v / rate : v).toFixed(2));
 
   const creditCards = data.cards.filter((c) => c.kind !== "meal");
   const mealCards = data.cards.filter((c) => c.kind === "meal");
+  const creditTotal = invoice(data, null, month);
 
-  const filteredCardId = selectedCardFilter === "all" ? null : selectedCardFilter;
-  const creditTotal = invoice(data, filteredCardId, month);
+  function saveCardEdit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!editingCard) return;
+    const fd = new FormData(e.currentTarget);
+    const name = String(fd.get("name") || "").trim();
+    const rawLimit = Number(fd.get("limit"));
+    const rawLast4 = String(fd.get("last4") || "").replace(/\D/g, "").slice(0, 4);
+    const closingDay = Math.min(31, Math.max(1, Number(fd.get("closingDay")) || editingCard.closingDay || 28));
+    const dueDay = Math.min(31, Math.max(1, Number(fd.get("dueDay")) || editingCard.dueDay || 10));
 
-  const creditItems = data.purchases.filter(
-    (p) =>
-      !isMealCard(data, p.cardId) &&
-      installmentIn(p, month) > 0 &&
-      (selectedCardFilter === "all" || p.cardId === selectedCardFilter),
-  );
-  const mealItems = data.purchases.filter((p) => isMealCard(data, p.cardId) && p.month === month);
+    if (!name || !Number.isFinite(rawLimit) || rawLimit < 0) return;
+
+    const payload: Partial<Card> = {
+      name,
+      limit: toBrl(rawLimit),
+      last4: rawLast4 || editingCard.last4 || "",
+      ...(editingCard.kind === "meal" ? {} : { closingDay, dueDay }),
+    };
+
+    actions.update("cards", editingCard.id, payload);
+    setEditingCard(null);
+  }
 
   function savePurchaseEdit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -86,46 +99,128 @@ function Page() {
     setEditingPurchase(null);
   }
 
+  function renderPurchaseList(items: Purchase[], isMeal: boolean) {
+    if (items.length === 0) {
+      return (
+        <p className="mt-4 rounded-xl border border-dashed border-border/80 px-3 py-2.5 text-center text-xs text-muted-foreground">
+          {isMeal ? "Nenhum gasto registrado neste mês." : "Nenhuma compra neste mês."}
+        </p>
+      );
+    }
+
+    return (
+      <ul className="mt-4 divide-y divide-border/80 border-t border-border/80 pt-1">
+        {items.map((p) => {
+          const val = isMeal ? p.amount : installmentIn(p, month);
+          const paid = !isMeal && isPurchasePaid(p, month);
+          return (
+            <li key={p.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+              <div className="min-w-0">
+                <p className={`truncate ${paid ? "text-muted-foreground line-through" : ""}`}>{p.desc}</p>
+                <p className="text-xs text-muted-foreground">
+                  {p.category}
+                  {!isMeal && p.recurring
+                    ? " · assinatura mensal"
+                    : !isMeal && p.installments > 1
+                      ? ` · ${monthDiffLabel(p.month, month)}/${p.installments}`
+                      : ""}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <span className={`tabular-nums mr-1 font-medium ${isMeal ? "text-warning" : ""}`}>
+                  {brl(val, hide)}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Editar lançamento"
+                  title="Editar lançamento"
+                  onClick={() => setEditingPurchase(p)}
+                  className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Excluir lançamento"
+                  title="Excluir lançamento"
+                  onClick={() => actions.remove("purchases", p.id)}
+                  className="rounded p-1.5 text-muted-foreground transition-colors hover:text-destructive"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
   return (
     <>
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold">Cartões e Faturas</h1>
-          <p className="text-sm text-muted-foreground">Limite, faturas do mês, vale-refeição e compras lançadas.</p>
+          <p className="text-sm text-muted-foreground">Limite, faturas, vale-refeição e compras separadas por cartão.</p>
         </div>
-        <MonthBar />
+        <div className="flex flex-wrap items-center gap-3">
+          <MonthBar />
+          <Btn onClick={() => f.open("purchase")}>
+            <Plus className="h-4 w-4" />Nova compra
+          </Btn>
+        </div>
       </div>
 
-      {/* Cards de cada cartão com resumo da fatura */}
-      <div className="mb-4 grid gap-4 md:grid-cols-2">
+      {/* Cada cartão com seu resumo, ações e compras embutidas */}
+      <div className="grid gap-4 lg:grid-cols-2">
         {creditCards.map((c) => {
           const used = usedLimit(data, c.id, month);
           const freeLimit = c.limit - used;
           const nowInv = invoice(data, c.id, month);
           const nextInv = invoice(data, c.id, addMonths(month, 1));
           const paid = isInvoicePaid(c, month, data);
-          const isSelected = selectedCardFilter === c.id;
+          const cardPurchases = data.purchases.filter(
+            (p) => p.cardId === c.id && installmentIn(p, month) > 0,
+          );
 
           return (
             <CardBox
               key={c.id}
               title={c.name}
               sub={`Fecha dia ${c.closingDay ?? 28} · Vence dia ${c.dueDay}${c.last4 ? ` · •••• ${c.last4}` : ""}`}
-              className={`vn-card-glow ${isSelected ? "ring-1 ring-primary" : ""}`}
+              className="vn-card-glow"
               action={
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => actions.toggleInvoicePaid(c.id, month)}
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${
-                      paid ? "bg-success/15 text-success" : "bg-muted text-muted-foreground hover:text-foreground"
+                    className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                      paid
+                        ? "bg-success/15 text-success hover:bg-success/25"
+                        : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
                     }`}
                   >
-                    {paid ? "Fatura paga" : "Marcar paga"}
+                    {paid ? (
+                      <span className="inline-flex items-center gap-1">
+                        <Check className="h-3 w-3" />Fatura paga
+                      </span>
+                    ) : (
+                      "Marcar como pago"
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Editar cartão"
+                    title="Editar configurações do cartão"
+                    onClick={() => setEditingCard(c)}
+                    className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    <Pencil className="h-4 w-4" />
                   </button>
                   <button
                     type="button"
                     aria-label="Excluir cartão"
+                    title="Excluir cartão"
                     onClick={() => actions.remove("cards", c.id)}
                     className="rounded p-1.5 text-muted-foreground transition-colors hover:text-destructive"
                   >
@@ -157,29 +252,20 @@ function Page() {
                 </div>
               </div>
 
-              <div className="mt-3 flex items-center justify-between border-t border-border/70 pt-2.5 text-xs">
-                <span className="text-muted-foreground">
-                  {paid ? "Fatura do mês quitada" : `Fatura vence dia ${c.dueDay}`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedCardFilter(isSelected ? "all" : c.id)}
-                  className="font-medium text-primary hover:underline"
-                >
-                  {isSelected ? "Mostrar todos os cartões" : "Filtrar compras deste cartão"}
-                </button>
-              </div>
+              {renderPurchaseList(cardPurchases, false)}
             </CardBox>
           );
         })}
 
         {mealCards.map((c) => {
           const { available, carryover, spent } = mealAvailableInMonth(data, c, month);
+          const cardMeals = data.purchases.filter((p) => p.cardId === c.id && p.month === month);
+
           return (
             <CardBox
               key={c.id}
               title={c.name}
-              sub={`Vale-refeição · Recarga mensal: ${brl(c.limit, hide)}`}
+              sub={`Vale-refeição · Recarga mensal: ${brl(c.limit, hide)}${c.last4 ? ` · •••• ${c.last4}` : ""}`}
               icon={<Utensils className="h-4 w-4 text-primary" />}
               className="vn-card-glow-blue"
               action={
@@ -194,7 +280,17 @@ function Page() {
                   </button>
                   <button
                     type="button"
+                    aria-label="Editar cartão"
+                    title="Editar configurações do cartão"
+                    onClick={() => setEditingCard(c)}
+                    className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
                     aria-label="Excluir cartão"
+                    title="Excluir cartão"
                     onClick={() => actions.remove("cards", c.id)}
                     className="rounded p-1.5 text-muted-foreground transition-colors hover:text-destructive"
                   >
@@ -218,119 +314,108 @@ function Page() {
               {carryover > 0 && (
                 <p className="tabular-nums mt-2 text-xs text-success">+{brl(carryover, hide)} acumulado do mês anterior</p>
               )}
+
+              {renderPurchaseList(cardMeals, true)}
             </CardBox>
           );
         })}
       </div>
 
-      {/* Lista de compras com editar e excluir */}
-      <CardBox
-        title={
-          selectedCardFilter === "all"
-            ? "Compras no cartão de crédito"
-            : `Compras — ${data.cards.find((c) => c.id === selectedCardFilter)?.name ?? "Cartão"}`
-        }
-        sub={<span className="tabular-nums">Total no mês: {brl(creditTotal, hide)}</span>}
-        action={
-          <div className="flex items-center gap-2">
-            {selectedCardFilter !== "all" && (
-              <Btn variant="ghost" onClick={() => setSelectedCardFilter("all")}>
-                Ver todos
-              </Btn>
-            )}
-            <Btn onClick={() => f.open("purchase")}>
-              <Plus className="h-4 w-4" />Nova compra
-            </Btn>
-          </div>
-        }
-      >
-        {creditItems.length === 0 ? (
-          <Empty>Nenhuma compra neste mês.</Empty>
-        ) : (
-          <ul className="divide-y divide-border">
-            {creditItems.map((p) => {
-              const card = data.cards.find((c) => c.id === p.cardId);
-              const val = installmentIn(p, month);
-              const paid = isPurchasePaid(p, month);
-              return (
-                <li key={p.id} className="flex items-center justify-between gap-3 py-3">
-                  <div className="min-w-0">
-                    <p className={`truncate text-sm ${paid ? "text-muted-foreground line-through" : ""}`}>{p.desc}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {card?.name} · {p.category}
-                      {p.recurring ? " · assinatura mensal" : p.installments > 1 ? ` · ${monthDiffLabel(p.month, month)}/${p.installments}` : ""}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <span className="tabular-nums mr-1 text-sm font-medium">{brl(val, hide)}</span>
-                    <button
-                      type="button"
-                      aria-label="Editar compra"
-                      title="Editar compra"
-                      onClick={() => setEditingPurchase(p)}
-                      className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Excluir compra"
-                      title="Excluir compra"
-                      onClick={() => actions.remove("purchases", p.id)}
-                      className="rounded p-1.5 text-muted-foreground transition-colors hover:text-destructive"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </CardBox>
-
-      {mealItems.length > 0 && (
+      {creditCards.length === 0 && mealCards.length === 0 && (
         <div className="mt-4">
-          <CardBox title="Gastos no vale-refeição" sub={monthLabel(month)}>
-            <ul className="divide-y divide-border">
-              {mealItems.map((p) => {
-                const card = data.cards.find((c) => c.id === p.cardId);
-                return (
-                  <li key={p.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-                    <div className="min-w-0">
-                      <p className="truncate">{p.desc}</p>
-                      <p className="text-xs text-muted-foreground">{card?.name}</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className="tabular-nums font-medium text-warning">{brl(p.amount, hide)}</span>
-                      <button
-                        type="button"
-                        aria-label="Excluir gasto"
-                        onClick={() => actions.remove("purchases", p.id)}
-                        className="rounded p-1.5 text-muted-foreground transition-colors hover:text-destructive"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </CardBox>
+          <Empty>Nenhum cartão cadastrado.</Empty>
         </div>
       )}
 
-      {/* Modal para editar compra */}
+      {creditCards.length > 0 && (
+        <div className="mt-4 flex justify-end text-xs text-muted-foreground">
+          <span className="tabular-nums">Total das faturas de crédito no mês: {brl(creditTotal, hide)}</span>
+        </div>
+      )}
+
+      {/* Modal para editar configurações do cartão */}
+      <Modal
+        open={!!editingCard}
+        onClose={() => setEditingCard(null)}
+        title={editingCard ? `Editar ${editingCard.name}` : "Editar cartão"}
+      >
+        {editingCard && (
+          <form onSubmit={saveCardEdit}>
+            <Field label="Nome do cartão">
+              <input name="name" defaultValue={editingCard.name} className="vn-input" required />
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field
+                label={
+                  editingCard.kind === "meal"
+                    ? `Recarga mensal (${sym})`
+                    : `Limite total (${sym})`
+                }
+              >
+                <input
+                  name="limit"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  defaultValue={fromBrlInput(editingCard.limit)}
+                  className="vn-input"
+                  required
+                />
+              </Field>
+              <Field label="Final do cartão (4 dígitos)">
+                <input
+                  name="last4"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  defaultValue={editingCard.last4 ?? ""}
+                  placeholder="1234"
+                  className="vn-input"
+                />
+              </Field>
+            </div>
+            {editingCard.kind !== "meal" && (
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Dia de fechamento">
+                  <input
+                    name="closingDay"
+                    type="number"
+                    min={1}
+                    max={31}
+                    defaultValue={editingCard.closingDay ?? 28}
+                    className="vn-input"
+                  />
+                </Field>
+                <Field label="Dia de vencimento">
+                  <input
+                    name="dueDay"
+                    type="number"
+                    min={1}
+                    max={31}
+                    defaultValue={editingCard.dueDay ?? 10}
+                    className="vn-input"
+                  />
+                </Field>
+              </div>
+            )}
+            <Btn type="submit" className="w-full">
+              Salvar configurações do cartão
+            </Btn>
+          </form>
+        )}
+      </Modal>
+
+      {/* Modal para editar compra / gasto */}
       <Modal
         open={!!editingPurchase}
         onClose={() => setEditingPurchase(null)}
-        title="Editar compra no cartão"
+        title="Editar lançamento"
       >
         {editingPurchase && (
           <form onSubmit={savePurchaseEdit}>
             <Field label="Cartão">
               <select name="cardId" defaultValue={editingPurchase.cardId} className="vn-input">
-                {creditCards.map((c) => (
+                {data.cards.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
@@ -341,7 +426,7 @@ function Page() {
               <input name="desc" defaultValue={editingPurchase.desc} className="vn-input" required />
             </Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label={`Valor da parcela / compra (${sym})`}>
+              <Field label={`Valor da parcela / lançamento (${sym})`}>
                 <input
                   name="amount"
                   type="number"
