@@ -106,23 +106,46 @@
   }
 }
 
-@utility vn-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-xl); }
-@utility vn-input { width: 100%; background: var(--background); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0.55rem 0.75rem; font-size: 0.875rem; outline: none; &:focus { border-color: var(--primary); } }
-@utility tabular-nums { font-variant-numeric: tabular-nums; }
+@utility vn-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+}
+
+@utility vn-input {
+  width: 100%;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0.55rem 0.75rem;
+  font-size: 0.875rem;
+  outline: none;
+  &:focus {
+    border-color: var(--primary);
+  }
+}
+
+@utility tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
 @utility vn-physical-card {
-  background: radial-gradient(120% 100% at 100% 0%, oklch(0.715 0.143 215.2 / 0.11) 0%, oklch(0.696 0.17 162.5 / 0.06) 42%, var(--card) 100%);
-  border: 1px solid oklch(1 0 0 / 0.1);
-  box-shadow: inset 0 1px 0 0 oklch(1 0 0 / 0.06);
+  background: radial-gradient(120% 100% at 100% 0%, oklch(0.715 0.143 215.2 / 0.09) 0%, oklch(0.696 0.17 162.5 / 0.04) 42%, var(--card) 100%);
+  border: 1px solid oklch(1 0 0 / 0.08);
+  box-shadow: inset 0 1px 0 0 oklch(1 0 0 / 0.05);
 }
+
 @utility vn-card-glow {
-  background: radial-gradient(95% 120% at 100% 0%, oklch(0.696 0.17 162.5 / 0.09) 0%, oklch(0.715 0.143 215.2 / 0.04) 48%, var(--card) 100%);
+  background: radial-gradient(110% 110% at 100% 0%, oklch(0.696 0.17 162.5 / 0.06) 0%, oklch(0.715 0.143 215.2 / 0.03) 45%, var(--card) 100%);
   border-color: oklch(1 0 0 / 0.08);
 }
+
 @utility vn-card-glow-blue {
-  background: radial-gradient(95% 120% at 100% 0%, oklch(0.715 0.143 215.2 / 0.11) 0%, oklch(0.696 0.17 162.5 / 0.04) 48%, var(--card) 100%);
+  background: radial-gradient(110% 110% at 100% 0%, oklch(0.715 0.143 215.2 / 0.07) 0%, oklch(0.696 0.17 162.5 / 0.03) 45%, var(--card) 100%);
   border-color: oklch(1 0 0 / 0.08);
 }
+
 @utility vn-card-glow-danger {
-  background: radial-gradient(95% 120% at 100% 0%, oklch(0.637 0.237 25.3 / 0.11) 0%, oklch(0.769 0.165 70.1 / 0.05) 48%, var(--card) 100%);
+  background: radial-gradient(110% 110% at 100% 0%, oklch(0.637 0.237 25.3 / 0.08) 0%, oklch(0.769 0.165 70.1 / 0.04) 45%, var(--card) 100%);
   border-color: oklch(1 0 0 / 0.08);
 }

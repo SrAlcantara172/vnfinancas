@@ -11,7 +11,6 @@ import {
   installmentIn,
   invoice,
   isInvoicePaid,
-  isMealCard,
   isPurchasePaid,
   mealAvailableInMonth,
   monthLabel,
@@ -188,7 +187,6 @@ function Page() {
               key={c.id}
               title={c.name}
               sub={`Fecha dia ${c.closingDay ?? 28} · Vence dia ${c.dueDay}${c.last4 ? ` · •••• ${c.last4}` : ""}`}
-              className="vn-card-glow"
               action={
                 <div className="flex items-center gap-1.5">
                   <button
