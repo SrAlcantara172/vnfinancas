@@ -7,6 +7,7 @@ import {
   actions,
   addMonths,
   brl,
+  cardInvoiceRefundInMonth,
   CATEGORIES,
   installmentIn,
   invoice,
@@ -41,7 +42,7 @@ function Page() {
   const [editingCard, setEditingCard] = useState<Card | null>(null);
   const [editingMeal, setEditingMeal] = useState<{ card: Card; currentAvailable: number } | null>(null);
   const [editingPurchase, setEditingPurchase] = useState<Purchase | null>(null);
-  const [refundPurchase, setRefundPurchase] = useState<Purchase | null>(null);
+  const [refundCard, setRefundCard] = useState<Card | null>(null);
   const sym = currency === "EUR" ? "€" : "R$";
 
   const fromBrlInput = (v: number) => Number((currency === "EUR" ? v / rate : v).toFixed(2));
@@ -101,14 +102,14 @@ function Page() {
     setEditingPurchase(null);
   }
 
-  function saveRefund(e: FormEvent<HTMLFormElement>) {
+  function saveInvoiceRefund(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!refundPurchase) return;
+    if (!refundCard) return;
     const fd = new FormData(e.currentTarget);
     const rawRefund = Number(fd.get("refundAmount"));
     const refundBrl = Number.isFinite(rawRefund) && rawRefund > 0 ? toBrl(rawRefund) : 0;
-    actions.setPurchaseRefund(refundPurchase.id, month, refundBrl);
-    setRefundPurchase(null);
+    actions.setInvoiceRefund(refundCard.id, month, refundBrl);
+    setRefundCard(null);
   }
 
   function renderPurchaseList(items: Purchase[], isMeal: boolean) {
@@ -139,6 +140,9 @@ function Page() {
                     : !isMeal && p.installments > 1
                       ? ` · ${monthDiffLabel(p.month, month)}/${p.installments}`
                       : ""}
+                  {paid && (
+                    <span className="ml-1.5 text-success">· pago</span>
+                  )}
                   {refund > 0 && (
                     <span className="ml-1.5 text-success">
                       · estorno {brl(refund, hide)}
@@ -153,10 +157,24 @@ function Page() {
                       {brl(gross, hide)}
                     </span>
                   )}
-                  <span className={`tabular-nums font-medium ${isMeal ? "text-warning" : refund > 0 ? "text-success" : ""}`}>
+                  <span className={`tabular-nums font-medium ${paid ? "text-success line-through" : isMeal ? "text-warning" : refund > 0 ? "text-success" : ""}`}>
                     {brl(net, hide)}
                   </span>
                 </div>
+
+                {!isMeal && (
+                  <button
+                    type="button"
+                    aria-label={paid ? "Desmarcar compra como paga" : "Marcar compra como paga"}
+                    title={paid ? "Desmarcar como paga" : "Marcar como paga (libera valor no limite livre)"}
+                    onClick={() => actions.togglePurchasePaid(p.id, month)}
+                    className={`rounded p-1.5 transition-colors hover:bg-accent ${
+                      paid ? "text-success" : "text-muted-foreground hover:text-success"
+                    }`}
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                  </button>
+                )}
 
                 {!isMeal && (
                   <button
@@ -169,18 +187,6 @@ function Page() {
                     <ArrowRightLeft className="h-3.5 w-3.5" />
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  aria-label="Registrar ou editar estorno"
-                  title="Estorno / recalcular valor"
-                  onClick={() => setRefundPurchase(p)}
-                  className={`rounded p-1.5 transition-colors hover:bg-accent ${
-                    refund > 0 ? "text-success" : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                </button>
 
                 <button
                   type="button"
@@ -232,6 +238,7 @@ function Page() {
           const nowInv = invoice(data, c.id, month);
           const nextInv = invoice(data, c.id, addMonths(month, 1));
           const paid = isInvoicePaid(c, month, data);
+          const cardRefund = cardInvoiceRefundInMonth(c, month);
           const cardPurchases = data.purchases.filter(
             (p) => p.cardId === c.id && purchaseGrossInMonth(p, month) > 0,
           );
@@ -245,21 +252,34 @@ function Page() {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    aria-label="Estorno na fatura"
+                    title={cardRefund > 0 ? `Estorno na fatura: ${brl(cardRefund, hide)}` : "Registrar estorno na fatura"}
+                    onClick={() => setRefundCard(c)}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                      cardRefund > 0
+                        ? "bg-success/15 text-success hover:bg-success/25"
+                        : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
+                    }`}
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    {cardRefund > 0 ? `Estorno ${brl(cardRefund, hide)}` : "Estorno"}
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label={paid ? "Fatura paga" : "Marcar fatura como paga"}
+                    title={paid ? "Fatura paga" : "Marcar fatura como paga"}
                     onClick={() => actions.toggleInvoicePaid(c.id, month)}
-                    className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
                       paid
                         ? "bg-success/15 text-success hover:bg-success/25"
                         : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
                     }`}
                   >
-                    {paid ? (
-                      <span className="inline-flex items-center gap-1">
-                        <Check className="h-3 w-3" />Fatura paga
-                      </span>
-                    ) : (
-                      "Marcar como pago"
-                    )}
+                    <Check className="h-3.5 w-3.5" />
+                    <span>{paid ? "Paga" : "Marcar como pago"}</span>
                   </button>
+
                   <button
                     type="button"
                     aria-label="Editar cartão"
@@ -288,7 +308,7 @@ function Page() {
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground">Limite livre</p>
-                  <p className={`tabular-nums font-medium ${freeLimit < 0 ? "text-destructive" : ""}`}>
+                  <p className={`tabular-nums font-medium ${freeLimit < 0 ? "text-destructive" : "text-success"}`}>
                     {brl(freeLimit, hide)}
                   </p>
                 </div>
@@ -387,37 +407,33 @@ function Page() {
         </div>
       )}
 
-      {/* Modal de estorno */}
+      {/* Modal de estorno da fatura */}
       <Modal
-        open={!!refundPurchase}
-        onClose={() => setRefundPurchase(null)}
-        title={refundPurchase ? `Estorno em ${refundPurchase.desc}` : "Registrar estorno"}
+        open={!!refundCard}
+        onClose={() => setRefundCard(null)}
+        title={refundCard ? `Estorno na fatura — ${refundCard.name} (${monthLabel(month)})` : "Estorno na fatura"}
       >
-        {refundPurchase && (() => {
-          const gross = purchaseGrossInMonth(refundPurchase, month) || refundPurchase.amount;
-          return (
-            <form onSubmit={saveRefund}>
-              <p className="mb-3 text-xs text-muted-foreground">
-                Informe o valor estornado para recalcular o valor desta compra no mês ({brl(gross, hide)}). Use 0 para remover o estorno.
-              </p>
-              <Field label={`Valor do estorno (${sym})`}>
-                <input
-                  name="refundAmount"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  max={fromBrlInput(gross)}
-                  defaultValue={fromBrlInput(purchaseRefundInMonth(refundPurchase, month))}
-                  className="vn-input"
-                  required
-                />
-              </Field>
-              <Btn type="submit" className="w-full">
-                Aplicar estorno e recalcular
-              </Btn>
-            </form>
-          );
-        })()}
+        {refundCard && (
+          <form onSubmit={saveInvoiceRefund}>
+            <p className="mb-3 text-xs text-muted-foreground">
+              Informe o valor estornado para abater direto na fatura do mês e aumentar o limite livre. Use 0 para remover.
+            </p>
+            <Field label={`Valor do estorno (${sym})`}>
+              <input
+                name="refundAmount"
+                type="number"
+                step="0.01"
+                min="0"
+                defaultValue={fromBrlInput(cardInvoiceRefundInMonth(refundCard, month))}
+                className="vn-input"
+                required
+              />
+            </Field>
+            <Btn type="submit" className="w-full">
+              Aplicar estorno e recalcular
+            </Btn>
+          </form>
+        )}
       </Modal>
 
       {/* Modal para editar configurações do cartão */}

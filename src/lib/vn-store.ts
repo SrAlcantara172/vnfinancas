@@ -34,6 +34,7 @@ export type Card = {
   kind?: CardKind;
   paidInvoices?: Record<string, boolean>;
   mealAdjustmentsByMonth?: Record<string, number>;
+  invoiceRefundsByMonth?: Record<string, number>;
 };
 export type Purchase = {
   id: string;
@@ -124,6 +125,7 @@ const COL: Record<string, string> = {
   invoiceMonth: "invoice_month",
   paidInvoices: "paid_invoices",
   mealAdjustmentsByMonth: "meal_adjustments_by_month",
+  invoiceRefundsByMonth: "invoice_refunds_by_month",
   paidMonths: "paid_months",
   discountsByMonth: "discounts_by_month",
   refundsByMonth: "refunds_by_month",
@@ -186,6 +188,9 @@ const fromCard = (r: Row): Card => {
   if (r["last4"] != null) card.last4 = String(r["last4"]);
   if (r["meal_adjustments_by_month"] && typeof r["meal_adjustments_by_month"] === "object") {
     card.mealAdjustmentsByMonth = r["meal_adjustments_by_month"] as Record<string, number>;
+  }
+  if (r["invoice_refunds_by_month"] && typeof r["invoice_refunds_by_month"] === "object") {
+    card.invoiceRefundsByMonth = r["invoice_refunds_by_month"] as Record<string, number>;
   }
   return card;
 };
@@ -434,6 +439,15 @@ export const actions = {
     else delete nextMap[month];
     actions.update("bills", billId, { discountsByMonth: nextMap });
   },
+  setInvoiceRefund(cardId: string, month: string, refundAmount: number) {
+    const card = state.data.cards.find((c) => c.id === cardId);
+    if (!card || card.kind === "meal") return;
+    const clamped = Math.max(0, Math.round(refundAmount * 100) / 100);
+    const nextMap: Record<string, number> = { ...(card.invoiceRefundsByMonth ?? {}) };
+    if (clamped > 0) nextMap[month] = clamped;
+    else delete nextMap[month];
+    actions.update("cards", cardId, { invoiceRefundsByMonth: nextMap });
+  },
   setPurchaseRefund(purchaseId: string, month: string, refundAmount: number) {
     const purchase = state.data.purchases.find((p) => p.id === purchaseId);
     if (!purchase) return;
@@ -646,6 +660,12 @@ export function purchaseRefundInMonth(p: Purchase, month: string): number {
   if (!Number.isFinite(raw) || raw <= 0) return 0;
   return Math.min(gross, Math.round(raw * 100) / 100);
 }
+export function cardInvoiceRefundInMonth(card: Card | undefined, month: string): number {
+  if (!card || card.kind === "meal") return 0;
+  const raw = Number(card.invoiceRefundsByMonth?.[month] ?? 0);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.round(raw * 100) / 100;
+}
 export function billInstallmentNum(b: Bill, month: string): number {
   const startMonth = b.due.slice(0, 7);
   const diff = monthDiff(startMonth, month);
@@ -680,9 +700,11 @@ export function invoicePending(d: Data, cardId: string, month: string): number {
   const card = d.cards.find((c) => c.id === cardId);
   if (!card || card.kind === "meal") return 0;
   if (card.paidInvoices?.[`${card.id}:${month}`]) return 0;
-  return d.purchases
+  const refund = cardInvoiceRefundInMonth(card, month);
+  const rawPending = d.purchases
     .filter((p) => p.cardId === cardId && !isPurchasePaid(p, month))
     .reduce((s, p) => s + installmentIn(p, month), 0);
+  return Math.max(0, Math.round((rawPending - refund) * 100) / 100);
 }
 export function installmentIn(p: Purchase, month: string) {
   const gross = purchaseGrossInMonth(p, month);
@@ -690,12 +712,18 @@ export function installmentIn(p: Purchase, month: string) {
   return Math.max(0, Math.round((gross - purchaseRefundInMonth(p, month)) * 100) / 100);
 }
 export function invoice(d: Data, cardId: string | null, month: string) {
-  return d.purchases
+  const purchasesSum = d.purchases
     .filter((p) => {
       if (isMealCard(d, p.cardId)) return false;
       return !cardId || p.cardId === cardId;
     })
     .reduce((s, p) => s + installmentIn(p, month), 0);
+
+  const refundsSum = d.cards
+    .filter((c) => c.kind !== "meal" && (!cardId || c.id === cardId))
+    .reduce((s, c) => s + cardInvoiceRefundInMonth(c, month), 0);
+
+  return Math.max(0, Math.round((purchasesSum - refundsSum) * 100) / 100);
 }
 export function mealSpentInMonth(d: Data, cardId: string, month: string) {
   return d.purchases
@@ -735,13 +763,16 @@ export function mealAvailableInMonth(
   return { available, carryover, spent, budget };
 }
 export function usedLimit(d: Data, cardId: string, month: string) {
-  return d.purchases.filter((p) => p.cardId === cardId).reduce((s, p) => {
+  const card = d.cards.find((c) => c.id === cardId);
+  const grossUsed = d.purchases.filter((p) => p.cardId === cardId).reduce((s, p) => {
     if (p.recurring) {
+      if (isPurchasePaid(p, month)) return s;
       return s + Math.max(0, Math.round((p.amount - purchaseRefundInMonth(p, month)) * 100) / 100);
     }
     let t = 0;
     for (let i = 0; i < p.installments; i++) {
       const instMonth = addMonths(p.month, i);
+      if (isPurchasePaid(p, instMonth)) continue;
       if (monthDiff(month, instMonth) >= 0) {
         const part = p.amount / p.installments;
         const ref = instMonth === month ? purchaseRefundInMonth(p, month) : 0;
@@ -750,6 +781,9 @@ export function usedLimit(d: Data, cardId: string, month: string) {
     }
     return s + t;
   }, 0);
+
+  const invoiceRefund = card ? cardInvoiceRefundInMonth(card, month) : 0;
+  return Math.max(0, Math.round((grossUsed - invoiceRefund) * 100) / 100);
 }
 export function summary(d: Data, month: string) {
   const income = d.incomes.filter((i) => incomeInMonth(i, month)).reduce((s, i) => s + i.amount, 0);
