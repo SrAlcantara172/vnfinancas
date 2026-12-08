@@ -16,6 +16,18 @@ import {
   Wallet,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { Shell, MonthBar, useForm } from "@/components/vn/shell";
 import { Btn, CardBox, Empty, Field, Modal } from "@/components/vn/ui";
 import {
@@ -26,9 +38,11 @@ import {
   billInstallmentNum,
   brl,
   CATEGORIES,
+  installmentIn,
   invoice,
   isBillPaid,
   isInvoicePaid,
+  isMealCard,
   isRecurringTransfer,
   isTransferDone,
   mealAvailableInMonth,
@@ -57,6 +71,18 @@ export const Route = createFileRoute("/")({
   component: () => <Shell title="Visão geral"><Page /></Shell>,
 });
 
+const PIE_COLORS = [
+  "#3B82F6",
+  "#22C55E",
+  "#F59E0B",
+  "#A855F7",
+  "#EC4899",
+  "#06B6D4",
+  "#EF4444",
+  "#84CC16",
+  "#94A3B8",
+];
+
 function Page() {
   const { user, data, month, hide, currency, rate } = useVn();
   const f = useForm();
@@ -66,9 +92,11 @@ function Page() {
   const sym = currency === "EUR" ? "€" : "R$";
 
   const fromBrlInput = (v: number) => Number((currency === "EUR" ? v / rate : v).toFixed(2));
+  const convertDisplay = (v: number) => Number((currency === "EUR" ? v / rate : v).toFixed(2));
 
   const firstName = (user?.name || user?.email?.split("@")[0] || "Vinicius").split(" ")[0]!;
-  const committedPct = s.income > 0 ? Math.max(0, Math.round(((s.expenses + s.transfersTotal) / s.income) * 100)) : 0;
+  const totalOutMonth = Math.round((s.expenses + s.transfersTotal) * 100) / 100;
+  const committedPct = s.income > 0 ? Math.max(0, Math.round((totalOutMonth / s.income) * 100)) : 0;
   const paidPct = s.income > 0 ? Math.max(0, Math.min(100, Math.round((s.paidOutTotal / s.income) * 100))) : 0;
   const activeWishes = data.wishes.filter((w) => !w.completed);
   const creditCards = data.cards.filter((c) => c.kind !== "meal");
@@ -79,6 +107,52 @@ function Page() {
     .filter((b) => billInstallmentNum(b, month) > 0)
     .sort((a, b) => a.due.slice(8, 10).localeCompare(b.due.slice(8, 10)) || a.desc.localeCompare(b.desc));
   const upcomingBills = monthBills.filter((b) => !isBillPaid(b, month)).slice(0, 5);
+
+  // Soma de gastos por categoria (contas + faturas de cartão de crédito + transferências ativas no mês)
+  const categoryTotalsBrl = new Map<string, number>();
+  for (const b of monthBills) {
+    const cat = b.category || "Outros";
+    const val = billEffectiveAmount(b, month);
+    if (val > 0) categoryTotalsBrl.set(cat, (categoryTotalsBrl.get(cat) ?? 0) + val);
+  }
+  for (const p of data.purchases) {
+    if (isMealCard(data, p.cardId)) continue;
+    const val = installmentIn(p, month);
+    if (val > 0) {
+      const cat = p.category || "Outros";
+      categoryTotalsBrl.set(cat, (categoryTotalsBrl.get(cat) ?? 0) + val);
+    }
+  }
+  for (const t of activeTransfers) {
+    const val = transferEffectiveAmount(t, month);
+    if (val > 0) {
+      const cat = t.category || "Transferências";
+      categoryTotalsBrl.set(cat, (categoryTotalsBrl.get(cat) ?? 0) + val);
+    }
+  }
+
+  const categoryChartData = Array.from(categoryTotalsBrl.entries())
+    .map(([name, amountBrl]) => ({
+      name,
+      amountBrl,
+      value: convertDisplay(amountBrl),
+    }))
+    .sort((a, b) => b.amountBrl - a.amountBrl);
+
+  const incomeVsSpentData = [
+    {
+      name: "Teve no mês",
+      amountBrl: s.income,
+      value: convertDisplay(s.income),
+      fill: "#22C55E",
+    },
+    {
+      name: "Gastou no mês",
+      amountBrl: totalOutMonth,
+      value: convertDisplay(totalOutMonth),
+      fill: "#F59E0B",
+    },
+  ];
 
   const now = new Date();
   const weekday = now.toLocaleDateString("pt-BR", { weekday: "long" });
@@ -382,6 +456,115 @@ function Page() {
               })}
             </div>
           )}
+        </CardBox>
+      </div>
+
+      {/* Gráficos: Gastos por categoria (pizza) + Valor que teve no mês vs. quanto gastou */}
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <CardBox
+          title="Gastos por categoria"
+          sub={`Distribuição em ${monthLabel(month)}`}
+          className="vn-card-glow"
+        >
+          {categoryChartData.length === 0 ? (
+            <Empty>Nenhum gasto categorizado neste mês.</Empty>
+          ) : (
+            <div className="grid items-center gap-4 sm:grid-cols-2">
+              <div className="h-56 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={categoryChartData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={44}
+                      outerRadius={78}
+                      paddingAngle={2}
+                    >
+                      {categoryChartData.map((entry, idx) => (
+                        <Cell key={entry.name} fill={PIE_COLORS[idx % PIE_COLORS.length]!} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      formatter={(val: unknown, name: unknown) => [
+                        brl(toBrl(Number(val) || 0), hide),
+                        String(name ?? ""),
+                      ]}
+                      contentStyle={{
+                        backgroundColor: "#0f172a",
+                        borderColor: "#1e293b",
+                        borderRadius: "10px",
+                        fontSize: "12px",
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+
+              <ul className="space-y-2 text-xs">
+                {categoryChartData.map((item, idx) => (
+                  <li key={item.name} className="flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: PIE_COLORS[idx % PIE_COLORS.length]! }}
+                      />
+                      <span className="truncate text-muted-foreground">{item.name}</span>
+                    </span>
+                    <span className="tabular-nums shrink-0 font-medium">{brl(item.amountBrl, hide)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </CardBox>
+
+        <CardBox
+          title="Recebido no mês vs. Gastos"
+          sub={`Comparativo de ${monthLabel(month)}`}
+          className="vn-card-glow"
+        >
+          <div className="h-56 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={incomeVsSpentData} margin={{ top: 10, right: 12, left: 0, bottom: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" vertical={false} />
+                <XAxis dataKey="name" tick={{ fill: "#94a3b8", fontSize: 12 }} axisLine={false} tickLine={false} />
+                <YAxis
+                  tick={{ fill: "#94a3b8", fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={(v: number) => `${sym} ${v}`}
+                />
+                <Tooltip
+                  formatter={(val: unknown, _name: unknown, payload: { payload?: { amountBrl?: number } }) => [
+                    brl(payload?.payload?.amountBrl ?? toBrl(Number(val) || 0), hide),
+                    "Valor",
+                  ]}
+                  contentStyle={{
+                    backgroundColor: "#0f172a",
+                    borderColor: "#1e293b",
+                    borderRadius: "10px",
+                    fontSize: "12px",
+                  }}
+                />
+                <Bar dataKey="value" radius={[8, 8, 0, 0]} maxBarSize={68}>
+                  {incomeVsSpentData.map((entry) => (
+                    <Cell key={entry.name} fill={entry.fill} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs text-muted-foreground">
+            <span>
+              Teve no mês: <strong className="tabular-nums text-success">{brl(s.income, hide)}</strong>
+            </span>
+            <span>
+              Gastou no mês: <strong className="tabular-nums text-warning">{brl(totalOutMonth, hide)}</strong>
+            </span>
+          </div>
         </CardBox>
       </div>
 
