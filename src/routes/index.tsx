@@ -17,8 +17,8 @@ import {
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import {
-  Bar,
-  BarChart,
+  Area,
+  AreaChart,
   CartesianGrid,
   Cell,
   Pie,
@@ -83,6 +83,17 @@ const PIE_COLORS = [
   "#94A3B8",
 ];
 
+const TOOLTIP_STYLE = {
+  backgroundColor: "#090d16",
+  borderColor: "#1e293b",
+  borderWidth: 1,
+  borderStyle: "solid" as const,
+  borderRadius: "10px",
+  color: "#f8fafc",
+  fontSize: "12px",
+  boxShadow: "0 10px 25px rgba(0, 0, 0, 0.45)",
+};
+
 function Page() {
   const { user, data, month, hide, currency, rate } = useVn();
   const f = useForm();
@@ -108,7 +119,7 @@ function Page() {
     .sort((a, b) => a.due.slice(8, 10).localeCompare(b.due.slice(8, 10)) || a.desc.localeCompare(b.desc));
   const upcomingBills = monthBills.filter((b) => !isBillPaid(b, month)).slice(0, 5);
 
-  // Soma de gastos por categoria (contas + faturas de cartão de crédito + transferências ativas no mês)
+  // Soma de gastos por categoria no mês selecionado
   const categoryTotalsBrl = new Map<string, number>();
   for (const b of monthBills) {
     const cat = b.category || "Outros";
@@ -139,20 +150,20 @@ function Page() {
     }))
     .sort((a, b) => b.amountBrl - a.amountBrl);
 
-  const incomeVsSpentData = [
-    {
-      name: "Teve no mês",
-      amountBrl: s.income,
-      value: convertDisplay(s.income),
-      fill: "#22C55E",
-    },
-    {
-      name: "Gastou no mês",
-      amountBrl: totalOutMonth,
-      value: convertDisplay(totalOutMonth),
-      fill: "#F59E0B",
-    },
-  ];
+  // Evolução de 6 meses (recebido vs. gastos totais)
+  const timelineMonths = [-3, -2, -1, 0, 1, 2].map((offset) => addMonths(month, offset));
+  const monthlyHistoryData = timelineMonths.map((ymKey) => {
+    const sumM = summary(data, ymKey);
+    const spentM = Math.round((sumM.expenses + sumM.transfersTotal) * 100) / 100;
+    return {
+      monthKey: ymKey,
+      label: shortMonthLabel(ymKey).replace("./", "/"),
+      incomeBrl: sumM.income,
+      spentBrl: spentM,
+      income: convertDisplay(sumM.income),
+      spent: convertDisplay(spentM),
+    };
+  });
 
   const now = new Date();
   const weekday = now.toLocaleDateString("pt-BR", { weekday: "long" });
@@ -459,115 +470,6 @@ function Page() {
         </CardBox>
       </div>
 
-      {/* Gráficos: Gastos por categoria (pizza) + Valor que teve no mês vs. quanto gastou */}
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <CardBox
-          title="Gastos por categoria"
-          sub={`Distribuição em ${monthLabel(month)}`}
-          className="vn-card-glow"
-        >
-          {categoryChartData.length === 0 ? (
-            <Empty>Nenhum gasto categorizado neste mês.</Empty>
-          ) : (
-            <div className="grid items-center gap-4 sm:grid-cols-2">
-              <div className="h-56 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={categoryChartData}
-                      dataKey="value"
-                      nameKey="name"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={44}
-                      outerRadius={78}
-                      paddingAngle={2}
-                    >
-                      {categoryChartData.map((entry, idx) => (
-                        <Cell key={entry.name} fill={PIE_COLORS[idx % PIE_COLORS.length]!} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      formatter={(val: unknown, name: unknown) => [
-                        brl(toBrl(Number(val) || 0), hide),
-                        String(name ?? ""),
-                      ]}
-                      contentStyle={{
-                        backgroundColor: "#0f172a",
-                        borderColor: "#1e293b",
-                        borderRadius: "10px",
-                        fontSize: "12px",
-                      }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-
-              <ul className="space-y-2 text-xs">
-                {categoryChartData.map((item, idx) => (
-                  <li key={item.name} className="flex items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: PIE_COLORS[idx % PIE_COLORS.length]! }}
-                      />
-                      <span className="truncate text-muted-foreground">{item.name}</span>
-                    </span>
-                    <span className="tabular-nums shrink-0 font-medium">{brl(item.amountBrl, hide)}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </CardBox>
-
-        <CardBox
-          title="Recebido no mês vs. Gastos"
-          sub={`Comparativo de ${monthLabel(month)}`}
-          className="vn-card-glow"
-        >
-          <div className="h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={incomeVsSpentData} margin={{ top: 10, right: 12, left: 0, bottom: 4 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" vertical={false} />
-                <XAxis dataKey="name" tick={{ fill: "#94a3b8", fontSize: 12 }} axisLine={false} tickLine={false} />
-                <YAxis
-                  tick={{ fill: "#94a3b8", fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={(v: number) => `${sym} ${v}`}
-                />
-                <Tooltip
-                  formatter={(val: unknown, _name: unknown, payload: { payload?: { amountBrl?: number } }) => [
-                    brl(payload?.payload?.amountBrl ?? toBrl(Number(val) || 0), hide),
-                    "Valor",
-                  ]}
-                  contentStyle={{
-                    backgroundColor: "#0f172a",
-                    borderColor: "#1e293b",
-                    borderRadius: "10px",
-                    fontSize: "12px",
-                  }}
-                />
-                <Bar dataKey="value" radius={[8, 8, 0, 0]} maxBarSize={68}>
-                  {incomeVsSpentData.map((entry) => (
-                    <Cell key={entry.name} fill={entry.fill} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs text-muted-foreground">
-            <span>
-              Teve no mês: <strong className="tabular-nums text-success">{brl(s.income, hide)}</strong>
-            </span>
-            <span>
-              Gastou no mês: <strong className="tabular-nums text-warning">{brl(totalOutMonth, hide)}</strong>
-            </span>
-          </div>
-        </CardBox>
-      </div>
-
       {/* Contas pendentes do mês */}
       <div className="mt-4">
         <CardBox
@@ -752,6 +654,137 @@ function Page() {
               })}
             </ul>
           )}
+        </CardBox>
+      </div>
+
+      {/* Gráficos por último: Gastos por categoria (pizza) + Evolução mensal (recebido vs. gastos) */}
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <CardBox
+          title="Gastos por categoria"
+          sub={`Distribuição em ${monthLabel(month)}`}
+          className="vn-card-glow"
+        >
+          {categoryChartData.length === 0 ? (
+            <Empty>Nenhum gasto categorizado neste mês.</Empty>
+          ) : (
+            <div className="grid items-center gap-4 sm:grid-cols-2">
+              <div className="h-56 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={categoryChartData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={44}
+                      outerRadius={78}
+                      paddingAngle={2}
+                      stroke="rgba(9,13,22,0.7)"
+                      strokeWidth={1.5}
+                    >
+                      {categoryChartData.map((entry, idx) => (
+                        <Cell key={entry.name} fill={PIE_COLORS[idx % PIE_COLORS.length]!} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      wrapperStyle={{ outline: "none", zIndex: 30 }}
+                      contentStyle={TOOLTIP_STYLE}
+                      itemStyle={{ color: "#f8fafc" }}
+                      labelStyle={{ color: "#cbd5e1", fontWeight: 600 }}
+                      formatter={(val: unknown, name: unknown) => [
+                        brl(toBrl(Number(val) || 0), hide),
+                        String(name ?? ""),
+                      ]}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+
+              <ul className="space-y-2 text-xs">
+                {categoryChartData.map((item, idx) => (
+                  <li key={item.name} className="flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: PIE_COLORS[idx % PIE_COLORS.length]! }}
+                      />
+                      <span className="truncate text-muted-foreground">{item.name}</span>
+                    </span>
+                    <span className="tabular-nums shrink-0 font-medium">{brl(item.amountBrl, hide)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </CardBox>
+
+        <CardBox
+          title="Recebido vs. Gastos nos meses"
+          sub="Histórico de entradas e saídas"
+          className="vn-card-glow"
+        >
+          <div className="h-56 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={monthlyHistoryData} margin={{ top: 10, right: 12, left: 0, bottom: 4 }}>
+                <defs>
+                  <linearGradient id="vnIncomeGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#22C55E" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="#22C55E" stopOpacity={0.02} />
+                  </linearGradient>
+                  <linearGradient id="vnSpentGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#F59E0B" stopOpacity={0.32} />
+                    <stop offset="95%" stopColor="#F59E0B" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.14)" vertical={false} />
+                <XAxis dataKey="label" tick={{ fill: "#94a3b8", fontSize: 11 }} axisLine={false} tickLine={false} />
+                <YAxis
+                  tick={{ fill: "#94a3b8", fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={(v: number) => `${sym} ${v}`}
+                />
+                <Tooltip
+                  cursor={{ stroke: "rgba(148,163,184,0.25)", strokeWidth: 1 }}
+                  wrapperStyle={{ outline: "none", zIndex: 30 }}
+                  contentStyle={TOOLTIP_STYLE}
+                  itemStyle={{ color: "#f8fafc" }}
+                  labelStyle={{ color: "#cbd5e1", fontWeight: 600 }}
+                  formatter={(val: unknown, name: unknown) => [
+                    brl(toBrl(Number(val) || 0), hide),
+                    name === "income" ? "Recebido" : "Gastos",
+                  ]}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="income"
+                  name="income"
+                  stroke="#22C55E"
+                  strokeWidth={2}
+                  fill="url(#vnIncomeGrad)"
+                />
+                <Area
+                  type="monotone"
+                  dataKey="spent"
+                  name="spent"
+                  stroke="#F59E0B"
+                  strokeWidth={2}
+                  fill="url(#vnSpentGrad)"
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-[#22C55E]" />
+              Recebido ({monthLabel(month)}): <strong className="tabular-nums text-success">{brl(s.income, hide)}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-[#F59E0B]" />
+              Gastos ({monthLabel(month)}): <strong className="tabular-nums text-warning">{brl(totalOutMonth, hide)}</strong>
+            </span>
+          </div>
         </CardBox>
       </div>
 
