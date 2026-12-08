@@ -47,6 +47,7 @@ function Page() {
 
   const firstName = (user?.name || user?.email?.split("@")[0] || "Vinicius").split(" ")[0]!;
   const committedPct = s.income > 0 ? Math.max(0, Math.round(((s.expenses + s.transfersTotal) / s.income) * 100)) : 0;
+  const paidPct = s.income > 0 ? Math.max(0, Math.min(100, Math.round((s.paidOutTotal / s.income) * 100))) : 0;
   const activeWishes = data.wishes.filter((w) => !w.completed);
   const creditCards = data.cards.filter((c) => c.kind !== "meal");
   const mealCards = data.cards.filter((c) => c.kind === "meal");
@@ -62,6 +63,9 @@ function Page() {
   const monthCap = now.toLocaleDateString("pt-BR", { month: "long" });
   const dateLine = `${weekday.charAt(0).toUpperCase() + weekday.slice(1)}, ${dayNum} de ${monthCap.charAt(0).toUpperCase() + monthCap.slice(1)}`;
 
+  const barColor = committedPct >= 90 ? "#EF4444" : committedPct >= 70 ? "#F59E0B" : "#22C55E";
+  const projGlow = committedPct >= 90 ? "vn-card-glow-danger" : "vn-card-glow";
+
   return (
     <>
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
@@ -73,50 +77,77 @@ function Page() {
         <MonthBar />
       </div>
 
-      {/* Hero: Deveria ter em conta agora + Projeção de fechamento */}
-      <div className="vn-card mb-4 rounded-2xl p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <Wallet className="h-3.5 w-3.5 text-primary" />
-            Deveria ter em conta agora
-          </span>
-          <span className="tabular-nums">Renda comprometida: {committedPct}%</span>
+      {/* Dois cards principais separados: Projeção do mês vs. Saldo esperado em conta agora */}
+      <div className="mb-4 grid gap-4 lg:grid-cols-2">
+        <div className={`vn-card ${projGlow} rounded-2xl p-4 sm:p-5`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <TrendingUp className="h-3.5 w-3.5 text-success" />
+              Saldo livre projetado
+            </span>
+            <span className="tabular-nums font-semibold" style={{ color: barColor }}>
+              {committedPct}% comprometido
+            </span>
+          </div>
+
+          <p className={`tabular-nums mt-2 text-3xl font-bold ${s.free < 0 ? "text-destructive" : "text-success"}`}>
+            {brl(s.free, hide)}
+          </p>
+
+          <p className="tabular-nums mt-1 text-xs text-muted-foreground">
+            Renda ({brl(s.income, hide)}) − Despesas ({brl(s.expenses, hide)}) − Transferências ({brl(s.transfersTotal, hide)})
+          </p>
+
+          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${Math.min(100, committedPct)}%`,
+                background: barColor,
+              }}
+            />
+          </div>
+
+          <p className="mt-3 text-xs text-muted-foreground">
+            {committedPct >= 90
+              ? `${committedPct}% da renda já comprometida no mês — margem curta para o restante do mês.`
+              : `${committedPct}% da renda comprometida no fechamento do mês.`}
+          </p>
         </div>
 
-        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-3">
-          <p className={`tabular-nums text-3xl font-bold ${s.expectedInAccount < 0 ? "text-destructive" : "text-foreground"}`}>
+        <div className="vn-card vn-card-glow-blue rounded-2xl p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <Wallet className="h-3.5 w-3.5 text-primary" />
+              Deveria ter em conta agora
+            </span>
+            <span className="tabular-nums text-primary">{paidPct}% já pago</span>
+          </div>
+
+          <p className={`tabular-nums mt-2 text-3xl font-bold ${s.expectedInAccount < 0 ? "text-destructive" : "text-foreground"}`}>
             {brl(s.expectedInAccount, hide)}
           </p>
-          <p className="tabular-nums text-xs text-muted-foreground">
-            Saldo livre projetado no fechamento:{" "}
-            <strong className={s.free < 0 ? "text-destructive" : "text-success"}>{brl(s.free, hide)}</strong>
+
+          <p className="tabular-nums mt-1 text-xs text-muted-foreground">
+            Renda ({brl(s.income, hide)}) − Já pago ({brl(s.paidOutTotal, hide)})
+          </p>
+
+          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-primary transition-all duration-300"
+              style={{ width: `${paidPct}%` }}
+            />
+          </div>
+
+          <p className="tabular-nums mt-3 text-xs text-muted-foreground">
+            Ainda falta pagar no mês: <strong className="text-warning">{brl(s.pendingTotal, hide)}</strong>
           </p>
         </div>
-
-        <p className="tabular-nums mt-1 text-xs text-muted-foreground">
-          Renda ({brl(s.income, hide)}) − Já pago ({brl(s.paidOutTotal, hide)}) · Ainda falta pagar ({brl(s.pendingTotal, hide)})
-        </p>
-
-        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full rounded-full transition-all duration-300"
-            style={{
-              width: `${Math.min(100, committedPct)}%`,
-              background: committedPct >= 90 ? "#EF4444" : committedPct >= 70 ? "#F59E0B" : "#22C55E",
-            }}
-          />
-        </div>
-
-        <p className="mt-3 text-xs text-muted-foreground">
-          {committedPct >= 90
-            ? `${committedPct}% da renda já comprometida no mês — margem curta para o restante do mês.`
-            : `${committedPct}% da renda comprometida com contas, cartões e transferências no mês.`}
-        </p>
       </div>
 
       {/* Cards de resumo */}
       <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="vn-card rounded-2xl p-4">
+        <div className="vn-card vn-card-glow rounded-2xl p-4">
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
               <TrendingUp className="h-3.5 w-3.5 shrink-0 text-success" />
@@ -130,7 +161,7 @@ function Page() {
           <p className="mt-1 text-xs text-muted-foreground">Entradas registradas</p>
         </div>
 
-        <div className="vn-card rounded-2xl p-4">
+        <div className="vn-card vn-card-glow rounded-2xl p-4">
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
               <Receipt className="h-3.5 w-3.5 shrink-0 text-warning" />
@@ -146,7 +177,7 @@ function Page() {
           </p>
         </div>
 
-        <div className="vn-card rounded-2xl p-4">
+        <div className="vn-card vn-card-glow rounded-2xl p-4">
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
               <PiggyBank className="h-3.5 w-3.5 shrink-0 text-primary" />
@@ -160,7 +191,7 @@ function Page() {
           <p className="mt-1 text-xs text-muted-foreground">{data.investments.length} aplicação(ões) guardada(s)</p>
         </div>
 
-        <div className="vn-card rounded-2xl p-4">
+        <div className="vn-card vn-card-glow rounded-2xl p-4">
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
               <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -180,7 +211,7 @@ function Page() {
 
       {/* Previsão de fechamento + Cartões */}
       <div className="grid gap-4 lg:grid-cols-2">
-        <CardBox title="Previsão de fechamento do mês" sub={monthLabel(month)}>
+        <CardBox title="Previsão de fechamento do mês" sub={monthLabel(month)} className="vn-card-glow">
           <div className="space-y-2 text-sm">
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">Renda do mês</span>
@@ -218,6 +249,7 @@ function Page() {
         <CardBox
           title="Cartões"
           sub={`Fatura de ${monthLabel(month)}`}
+          className="vn-card-glow"
           action={
             <Link to="/cartoes" className="text-xs text-primary hover:underline">
               Ver cartões
@@ -298,6 +330,7 @@ function Page() {
           title="Pendências do mês"
           sub="Contas ainda não marcadas como pagas"
           icon={<CalendarDays className="h-4 w-4" />}
+          className="vn-card-glow"
           action={
             <Link to="/contas" className="text-xs text-primary hover:underline">
               Ver todas

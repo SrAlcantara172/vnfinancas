@@ -69,6 +69,7 @@ function Page() {
       <CardBox
         title="Entradas do mês"
         sub={<span className="tabular-nums">Total: {brl(total, hide)}</span>}
+        className="vn-card-glow"
         action={<Btn onClick={() => f.open("income")}><Plus className="h-4 w-4" />Adicionar</Btn>}
       >
         {list.length === 0 ? (

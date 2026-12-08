@@ -40,6 +40,7 @@ function Page() {
             {pendingCount} pendente(s) · Total: {brl(totalAmount, hide)}
           </span>
         }
+        className="vn-card-glow"
         action={<Btn onClick={() => f.open("transfer")}><Plus className="h-4 w-4" />Adicionar</Btn>}
       >
         {list.length === 0 ? (

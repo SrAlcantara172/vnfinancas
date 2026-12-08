@@ -25,7 +25,6 @@ function Page() {
 
   const totalSaved = data.investments.reduce((s, i) => s + i.amount, 0);
 
-  // Agrupa por local/caixinha para mostrar o saldo acumulado de cada reserva
   const grouped = Object.values(
     data.investments.reduce<Record<string, { name: string; kind: string; total: number }>>((acc, item) => {
       const key = `${item.kind}::${item.name.trim().toLowerCase()}`;
@@ -96,12 +95,7 @@ function Page() {
       </div>
 
       {/* Card Resumo Cofrinho */}
-      <div
-        className="vn-card mb-4 rounded-2xl p-4 sm:p-5"
-        style={{
-          background: "radial-gradient(90% 120% at 100% 0%, rgba(34, 197, 94, 0.14) 0%, rgba(56, 189, 248, 0.08) 45%, var(--card) 100%)",
-        }}
-      >
+      <div className="vn-card vn-card-glow mb-4 rounded-2xl p-4 sm:p-5">
         <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
           <PiggyBank className="h-4 w-4 text-success" />
           <span>Total no cofrinho</span>
@@ -111,7 +105,7 @@ function Page() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <CardBox title="Onde está guardado" sub="Saldo por caixinha, fundo ou reserva" icon={<PiggyBank className="h-4 w-4" />}>
+        <CardBox title="Onde está guardado" sub="Saldo por caixinha, fundo ou reserva" icon={<PiggyBank className="h-4 w-4" />} className="vn-card-glow">
           {grouped.length === 0 ? (
             <Empty>Nenhum valor guardado ainda. Clique em "Guardar dinheiro".</Empty>
           ) : (
@@ -140,7 +134,7 @@ function Page() {
           )}
         </CardBox>
 
-        <CardBox title="Histórico de movimentações" sub="Aportes e resgates registrados">
+        <CardBox title="Histórico de movimentações" sub="Aportes e resgates registrados" className="vn-card-glow">
           {data.investments.length === 0 ? (
             <Empty>Nenhuma movimentação registrada.</Empty>
           ) : (

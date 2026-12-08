@@ -142,27 +142,27 @@ export function Page() {
         <MonthBar />
       </div>
 
-      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="vn-card p-4">
+      <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="vn-card vn-card-glow-blue rounded-2xl p-4 sm:p-5">
           <p className="text-xs text-muted-foreground">Deveria ter em conta agora</p>
           <p className={`tabular-nums mt-1 text-xl font-semibold ${s.expectedInAccount < 0 ? "text-destructive" : "text-primary"}`}>
             {brl(s.expectedInAccount, hide)}
           </p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
+          <p className="mt-1 text-xs text-muted-foreground">
             Renda ({brl(s.income, hide)}) − já pago ({brl(s.paidOutTotal, hide)})
           </p>
         </div>
-        <div className="vn-card p-4">
+        <div className="vn-card vn-card-glow rounded-2xl p-4 sm:p-5">
           <p className="text-xs text-muted-foreground">Contas já pagas no mês</p>
           <p className="tabular-nums mt-1 text-xl font-semibold text-success">{brl(s.billsPaid, hide)}</p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
-            Total já baixado (c/ cartões e transf.): {brl(s.paidOutTotal, hide)}
+          <p className="mt-1 text-xs text-muted-foreground">
+            Total já baixado: {brl(s.paidOutTotal, hide)}
           </p>
         </div>
-        <div className="vn-card p-4">
+        <div className="vn-card vn-card-glow rounded-2xl p-4 sm:p-5">
           <p className="text-xs text-muted-foreground">Ainda falta pagar no mês</p>
           <p className="tabular-nums mt-1 text-xl font-semibold text-warning">{brl(s.pendingTotal, hide)}</p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
+          <p className="mt-1 text-xs text-muted-foreground">
             Contas {brl(pend, hide)} + Cartões {brl(s.cardsPending, hide)}
           </p>
         </div>
@@ -171,6 +171,7 @@ export function Page() {
       <CardBox
         title="Contas, assinaturas e empréstimos"
         sub={<span className="tabular-nums">Pendente: {brl(pend, hide)}</span>}
+        className="vn-card-glow"
         action={<Btn onClick={() => f.open("bill")}><Plus className="h-4 w-4" />Adicionar</Btn>}
       >
         {list.length === 0 ? (

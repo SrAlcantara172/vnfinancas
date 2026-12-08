@@ -97,15 +97,15 @@ function Page() {
 
       {/* Resumo dos desejos */}
       <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="vn-card rounded-2xl p-4 sm:p-5">
+        <div className="vn-card vn-card-glow rounded-2xl p-4 sm:p-5">
           <p className="text-xs text-muted-foreground">Total dos desejos ativos</p>
           <p className="tabular-nums mt-1 text-xl font-semibold">{brl(totalTarget, hide)}</p>
         </div>
-        <div className="vn-card rounded-2xl p-4 sm:p-5">
+        <div className="vn-card vn-card-glow rounded-2xl p-4 sm:p-5">
           <p className="text-xs text-muted-foreground">Já separado</p>
           <p className="tabular-nums mt-1 text-xl font-semibold text-success">{brl(totalSaved, hide)}</p>
         </div>
-        <div className="vn-card rounded-2xl p-4 sm:p-5">
+        <div className="vn-card vn-card-glow rounded-2xl p-4 sm:p-5">
           <p className="text-xs text-muted-foreground">Quanto falta no total</p>
           <p className="tabular-nums mt-1 text-xl font-semibold text-warning">{brl(totalRemaining, hide)}</p>
         </div>
@@ -123,7 +123,7 @@ function Page() {
             return (
               <div
                 key={w.id}
-                className={`vn-card rounded-2xl p-4 sm:p-5 transition-all duration-200 ${done ? "border-success/40 bg-success/5" : ""}`}
+                className={`vn-card vn-card-glow rounded-2xl p-4 sm:p-5 transition-all duration-200 ${done ? "border-success/40 bg-success/5" : ""}`}
               >
                 <div className="mb-3 flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -150,7 +150,7 @@ function Page() {
                       type="button"
                       aria-label="Editar desejo"
                       onClick={() => setEditWish(w)}
-                      className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                      className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
                     >
                       <Pencil className="h-4 w-4" />
                     </button>
@@ -158,7 +158,7 @@ function Page() {
                       type="button"
                       aria-label="Excluir desejo"
                       onClick={() => actions.remove("wishes", w.id)}
-                      className="rounded p-1.5 text-muted-foreground transition-colors hover:text-destructive"
+                      className="rounded p-1.5 text-muted-foreground hover:text-destructive"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>

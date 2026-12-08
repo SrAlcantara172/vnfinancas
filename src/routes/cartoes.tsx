@@ -64,6 +64,7 @@ function Page() {
               key={c.id}
               title={c.name}
               sub={`Fecha dia ${c.closingDay ?? 28} · Vence dia ${c.dueDay}${c.last4 ? ` · •••• ${c.last4}` : ""}`}
+              className="vn-card-glow"
               action={
                 <button
                   type="button"
@@ -93,6 +94,7 @@ function Page() {
               title={c.name}
               sub={`Vale-refeição · Recarga mensal: ${brl(c.limit, hide)}`}
               icon={<Utensils className="h-4 w-4 text-primary" />}
+              className="vn-card-glow-blue"
               action={
                 <div className="flex items-center gap-1">
                   <button
@@ -135,6 +137,7 @@ function Page() {
       <CardBox
         title="Compras no cartão de crédito"
         sub={<span className="tabular-nums">Total no mês: {brl(creditTotal, hide)}</span>}
+        className="vn-card-glow"
         action={<Btn onClick={() => f.open("purchase")}><Plus className="h-4 w-4" />Nova compra</Btn>}
       >
         {creditItems.length === 0 ? (
@@ -174,7 +177,7 @@ function Page() {
 
       {mealItems.length > 0 && (
         <div className="mt-4">
-          <CardBox title="Gastos no vale-refeição" sub={monthLabel(month)}>
+          <CardBox title="Gastos no vale-refeição" sub={monthLabel(month)} className="vn-card-glow">
             <ul className="divide-y divide-border">
               {mealItems.map((p) => {
                 const card = data.cards.find((c) => c.id === p.cardId);
