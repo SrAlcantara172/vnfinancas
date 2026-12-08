@@ -7,7 +7,7 @@ export type Income = {
   desc: string;
   amount: number;
   month: string;
-  recurring?: boolean;
+  recurring?: boolean | undefined;
 };
 export type Bill = {
   id: string;
@@ -16,25 +16,37 @@ export type Bill = {
   category: string;
   due: string;
   paid: boolean;
-  installments?: number;
-  recurring?: boolean;
-  paidMonths?: Record<string, boolean>;
-  discountsByMonth?: Record<string, number>;
+  installments?: number | undefined;
+  recurring?: boolean | undefined;
+  paidMonths?: Record<string, boolean> | undefined;
+  discountsByMonth?: Record<string, number> | undefined;
 };
-export type Transfer = { id: string; person: string; amount: number; date: string; done: boolean };
+export type Transfer = {
+  id: string;
+  person: string;
+  desc?: string | undefined;
+  category?: string | undefined;
+  amount: number;
+  date: string;
+  done: boolean;
+  installments?: number | undefined;
+  recurring?: boolean | undefined;
+  paidMonths?: Record<string, boolean> | undefined;
+  discountsByMonth?: Record<string, number> | undefined;
+};
 export type CardKind = "credit" | "meal";
 export type Card = {
   id: string;
   name: string;
   limit: number;
   dueDay: number;
-  closingDay?: number;
-  invoiceMonth?: string;
-  last4?: string;
-  kind?: CardKind;
-  paidInvoices?: Record<string, boolean>;
-  mealAdjustmentsByMonth?: Record<string, number>;
-  invoiceRefundsByMonth?: Record<string, number>;
+  closingDay?: number | undefined;
+  invoiceMonth?: string | undefined;
+  last4?: string | undefined;
+  kind?: CardKind | undefined;
+  paidInvoices?: Record<string, boolean> | undefined;
+  mealAdjustmentsByMonth?: Record<string, number> | undefined;
+  invoiceRefundsByMonth?: Record<string, number> | undefined;
 };
 export type Purchase = {
   id: string;
@@ -44,9 +56,9 @@ export type Purchase = {
   installments: number;
   month: string;
   category: string;
-  recurring?: boolean;
-  paidMonths?: Record<string, boolean>;
-  refundsByMonth?: Record<string, number>;
+  recurring?: boolean | undefined;
+  paidMonths?: Record<string, boolean> | undefined;
+  refundsByMonth?: Record<string, number> | undefined;
 };
 export type Investment = {
   id: string;
@@ -54,7 +66,7 @@ export type Investment = {
   kind: string;
   amount: number;
   month: string;
-  note?: string;
+  note?: string | undefined;
 };
 export type Wish = {
   id: string;
@@ -163,13 +175,28 @@ const fromBill = (r: Row): Bill => ({
       : {},
 });
 
-const fromTransfer = (r: Row): Transfer => ({
-  id: String(r["id"] ?? ""),
-  person: String(r["person"] ?? ""),
-  amount: Number(r["amount"] ?? 0),
-  date: String(r["date"] ?? ""),
-  done: Boolean(r["done"]),
-});
+const fromTransfer = (r: Row): Transfer => {
+  const t: Transfer = {
+    id: String(r["id"] ?? ""),
+    person: String(r["person"] ?? ""),
+    amount: Number(r["amount"] ?? 0),
+    date: String(r["date"] ?? ""),
+    done: Boolean(r["done"]),
+    installments: r["installments"] ? Number(r["installments"]) : 1,
+    recurring: Boolean(r["recurring"]),
+    paidMonths:
+      r["paid_months"] && typeof r["paid_months"] === "object"
+        ? (r["paid_months"] as Record<string, boolean>)
+        : {},
+    discountsByMonth:
+      r["discounts_by_month"] && typeof r["discounts_by_month"] === "object"
+        ? (r["discounts_by_month"] as Record<string, number>)
+        : {},
+  };
+  if (r["description"] != null) t.desc = String(r["description"]);
+  if (r["category"] != null) t.category = String(r["category"]);
+  return t;
+};
 
 const fromCard = (r: Row): Card => {
   const card: Card = {
@@ -439,6 +466,24 @@ export const actions = {
     else delete nextMap[month];
     actions.update("bills", billId, { discountsByMonth: nextMap });
   },
+  toggleTransferDone(transferId: string, month: string) {
+    const transfer = state.data.transfers.find((t) => t.id === transferId);
+    if (!transfer) return;
+    const nextDone = !isTransferDone(transfer, month);
+    const nextMap: Record<string, boolean> = { ...(transfer.paidMonths ?? {}) };
+    if (nextDone) nextMap[month] = true;
+    else delete nextMap[month];
+    actions.update("transfers", transferId, { paidMonths: nextMap, done: nextDone });
+  },
+  setTransferDiscount(transferId: string, month: string, discountAmount: number) {
+    const transfer = state.data.transfers.find((t) => t.id === transferId);
+    if (!transfer) return;
+    const clamped = Math.max(0, Math.min(transfer.amount, Math.round(discountAmount * 100) / 100));
+    const nextMap: Record<string, number> = { ...(transfer.discountsByMonth ?? {}) };
+    if (clamped > 0) nextMap[month] = clamped;
+    else delete nextMap[month];
+    actions.update("transfers", transferId, { discountsByMonth: nextMap });
+  },
   setInvoiceRefund(cardId: string, month: string, refundAmount: number) {
     const card = state.data.cards.find((c) => c.id === cardId);
     if (!card || card.kind === "meal") return;
@@ -644,6 +689,61 @@ export function billRemainingAmount(b: Bill, month: string): number {
   const discountSaved = billTotalDiscounts(b);
   return Math.max(0, Math.round((originalTotal - paidPrincipal - discountSaved) * 100) / 100);
 }
+export function isRecurringTransfer(t: Transfer): boolean {
+  return Boolean(t.recurring);
+}
+export function isTransferDone(t: Transfer, month: string): boolean {
+  if (t.paidMonths && Object.prototype.hasOwnProperty.call(t.paidMonths, month)) {
+    return Boolean(t.paidMonths[month]);
+  }
+  if (t.paidMonths && Object.keys(t.paidMonths).length > 0) {
+    return false;
+  }
+  return Boolean(t.done) && t.date.startsWith(month);
+}
+export function transferDiscountInMonth(t: Transfer, month: string): number {
+  const raw = Number(t.discountsByMonth?.[month] ?? 0);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.min(t.amount, Math.round(raw * 100) / 100);
+}
+export function transferEffectiveAmount(t: Transfer, month: string): number {
+  return Math.max(0, Math.round((t.amount - transferDiscountInMonth(t, month)) * 100) / 100);
+}
+export function transferTotalDiscounts(t: Transfer): number {
+  const vals = Object.values(t.discountsByMonth ?? {});
+  const sum = vals.reduce((acc, v) => acc + (Number.isFinite(Number(v)) ? Math.max(0, Number(v)) : 0), 0);
+  return Math.round(sum * 100) / 100;
+}
+export function transferInstallmentNum(t: Transfer, month: string): number {
+  const startMonth = t.date.slice(0, 7);
+  if (!startMonth || startMonth.length < 7) return month === t.date.slice(0, 7) ? 1 : 0;
+  const diff = monthDiff(startMonth, month);
+  if (diff < 0) return 0;
+  if (isRecurringTransfer(t)) return diff + 1;
+  const count = t.installments && t.installments > 1 ? t.installments : 1;
+  if (diff >= count) return 0;
+  return diff + 1;
+}
+export function transferEndMonth(t: Transfer): string | null {
+  if (isRecurringTransfer(t)) return null;
+  const count = t.installments && t.installments > 1 ? t.installments : 1;
+  const startMonth = t.date.slice(0, 7);
+  if (!startMonth || startMonth.length < 7) return null;
+  return addMonths(startMonth, count - 1);
+}
+export function transferRemainingAmount(t: Transfer, month: string): number {
+  if (isRecurringTransfer(t)) return transferEffectiveAmount(t, month);
+  const count = t.installments && t.installments > 1 ? t.installments : 1;
+  if (count <= 1) return isTransferDone(t, month) ? 0 : transferEffectiveAmount(t, month);
+  const originalTotal = Math.round(t.amount * count * 100) / 100;
+  const currentNum = transferInstallmentNum(t, month);
+  const paidInstallmentsCount = currentNum > 0
+    ? (isTransferDone(t, month) ? currentNum : Math.max(0, currentNum - 1))
+    : 0;
+  const paidPrincipal = Math.round(paidInstallmentsCount * t.amount * 100) / 100;
+  const discountSaved = transferTotalDiscounts(t);
+  return Math.max(0, Math.round((originalTotal - paidPrincipal - discountSaved) * 100) / 100);
+}
 export function isPurchasePaid(p: Purchase, month: string): boolean {
   return Boolean(p.paidMonths?.[month]);
 }
@@ -797,9 +897,9 @@ export function summary(d: Data, month: string) {
     .reduce((s, c) => s + invoicePending(d, c.id, month), 0);
   const cardsPaid = Math.max(0, Math.round((cards - cardsPending) * 100) / 100);
   const pendingTotal = billsPending + cardsPending;
-  const transfers = d.transfers.filter((t) => t.date.startsWith(month));
-  const transfersTotal = transfers.reduce((s, t) => s + t.amount, 0);
-  const transfersPending = transfers.filter((t) => !t.done).reduce((s, t) => s + t.amount, 0);
+  const transfers = d.transfers.filter((t) => transferInstallmentNum(t, month) > 0);
+  const transfersTotal = transfers.reduce((s, t) => s + transferEffectiveAmount(t, month), 0);
+  const transfersPending = transfers.filter((t) => !isTransferDone(t, month)).reduce((s, t) => s + transferEffectiveAmount(t, month), 0);
   const transfersDone = Math.max(0, Math.round((transfersTotal - transfersPending) * 100) / 100);
   const expenses = billsTotal + cards;
   const paidOutTotal = Math.round((billsPaid + cardsPaid + transfersDone) * 100) / 100;

@@ -1,322 +1,376 @@
-import { useState, type FormEvent } from "react";
-import { z } from "zod";
-import { actions, uid, toBrl, CATEGORIES, useVn, type Card, type CardKind } from "@/lib/vn-store";
+import { type FormEvent } from "react";
+import { actions, CATEGORIES, INVESTMENT_KINDS, toBrl, uid, useVn, type CardKind } from "@/lib/vn-store";
 import { Btn, Field, Modal } from "./ui";
 
-export type FormKind = "income" | "bill" | "transfer" | "card" | "purchase";
-const titles: Record<FormKind, string> = {
+export type FormKind = "income" | "bill" | "transfer" | "purchase" | "card" | "investment" | "wish";
+
+const TITLES: Record<FormKind, string> = {
   income: "Nova renda",
   bill: "Nova conta ou assinatura",
   transfer: "Nova transferência",
+  purchase: "Nova compra",
   card: "Novo cartão",
-  purchase: "Nova compra no cartão",
+  investment: "Novo aporte",
+  wish: "Novo desejo",
 };
-const money = z.coerce.number().positive("Informe um valor maior que zero").max(1e9);
-const text = z.string().trim().min(1, "Campo obrigatório").max(100);
 
 export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: () => void }) {
-  const { month, data, currency } = useVn();
-  const [err, setErr] = useState("");
-  const [selectedCardId, setSelectedCardId] = useState<string>("");
-  const [cardKind, setCardKind] = useState<CardKind>("credit");
-  const [recurring, setRecurring] = useState(false);
-  const [incomeRecurring, setIncomeRecurring] = useState(true);
-  const [billCategory, setBillCategory] = useState<string>(CATEGORIES[0] ?? "Moradia");
-  const [billMonthly, setBillMonthly] = useState(false);
-  if (!kind) return null;
-
+  const { data, month, currency, rate } = useVn();
   const sym = currency === "EUR" ? "€" : "R$";
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const activeCard = data.cards.find((c) => c.id === (selectedCardId || data.cards[0]?.id));
-  const isMealSelected = activeCard?.kind === "meal";
-  const defaultPurchaseMonth = isMealSelected ? month : (activeCard?.invoiceMonth || month);
-  const isBillSubscription = billCategory === "Assinaturas";
 
-  function submit(e: FormEvent<HTMLFormElement>) {
+  function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = Object.fromEntries(new FormData(e.currentTarget)) as Partial<
-      Record<
-        | "desc"
-        | "amount"
-        | "installments"
-        | "month"
-        | "category"
-        | "due"
-        | "paid"
-        | "recurring"
-        | "person"
-        | "date"
-        | "name"
-        | "limit"
-        | "dueDay"
-        | "closingDay"
-        | "invoiceMonth"
-        | "cardId"
-        | "email"
-        | "password"
-        | "last4",
-        string
-      >
-    >;
-    try {
-      if (kind === "income") {
-        const desc = text.parse(f.desc);
-        actions.add("incomes", {
-          id: uid(),
-          desc,
-          amount: toBrl(money.parse(f.amount)),
-          month: f.month || month,
-          recurring: incomeRecurring || /sal[aá]rio/i.test(desc),
-        });
-      }
-      if (kind === "bill") {
-        const category = f.category || "Outros";
-        const isRec = f.recurring === "on" || category === "Assinaturas";
-        const installments = isRec ? 1 : z.coerce.number().int().min(1).max(120).parse(f.installments || 1);
-        const dueDate = f.due || `${month}-10`;
-        const isPaid = f.paid === "on";
-        const dueMonth = dueDate.slice(0, 7) || month;
-        actions.add("bills", {
-          id: uid(),
-          desc: text.parse(f.desc),
-          amount: toBrl(money.parse(f.amount)),
-          category,
-          due: dueDate,
-          paid: isPaid,
-          installments,
-          recurring: isRec,
-          paidMonths: isPaid ? { [dueMonth]: true } : {},
-          discountsByMonth: {},
-        });
-      }
-      if (kind === "transfer") {
-        actions.add("transfers", {
-          id: uid(),
-          person: text.parse(f.person),
-          amount: toBrl(money.parse(f.amount)),
-          date: f.date || todayIso,
-          done: false,
-        });
-      }
-      if (kind === "card") {
-        const isMeal = cardKind === "meal";
-        const closingDay = isMeal ? 1 : z.coerce.number().int().min(1).max(31).parse(f.closingDay || 1);
-        const dueDay = isMeal ? 10 : z.coerce.number().int().min(1).max(31).parse(f.dueDay);
-        const invoiceMonth = isMeal
-          ? undefined
-          : f.invoiceMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(f.invoiceMonth)
-            ? f.invoiceMonth
-            : month;
-        const cleanLast4 = f.last4?.trim()
-          ? z.string().regex(/^\d{4}$/, "Informe os 4 últimos dígitos do cartão").parse(f.last4.trim())
-          : undefined;
-        const cardPayload: Card = {
-          id: uid(),
-          name: text.parse(f.name),
-          limit: toBrl(money.parse(f.limit)),
-          dueDay,
-          closingDay,
-          kind: cardKind,
-        };
-        if (invoiceMonth) cardPayload.invoiceMonth = invoiceMonth;
-        if (cleanLast4) cardPayload.last4 = cleanLast4;
-        actions.add("cards", cardPayload);
-      }
-      if (kind === "purchase") {
-        if (!f.cardId) throw new Error("Cadastre um cartão primeiro");
-        const card = data.cards.find((c) => c.id === f.cardId);
-        const isMeal = card?.kind === "meal";
-        const isRec = !isMeal && recurring;
-        actions.add("purchases", {
-          id: uid(),
-          cardId: f.cardId,
-          desc: text.parse(f.desc),
-          amount: toBrl(money.parse(f.amount)),
-          installments: isRec ? 1 : z.coerce.number().int().min(1).max(48).parse(f.installments || 1),
-          month: isMeal ? month : f.month || card?.invoiceMonth || month,
-          category: isMeal ? "Alimentação" : f.category || "Outros",
-          recurring: isRec,
-        });
-      }
-      setErr("");
-      setRecurring(false);
-      setIncomeRecurring(true);
-      setCardKind("credit");
-      setSelectedCardId("");
-      setBillCategory(CATEGORIES[0] ?? "Moradia");
-      setBillMonthly(false);
-      onClose();
-    } catch (x) {
-      setErr(x instanceof z.ZodError ? x.issues[0]?.message ?? "Dados inválidos" : (x as Error).message);
+    if (!kind) return;
+    const fd = new FormData(e.currentTarget);
+
+    if (kind === "income") {
+      const desc = String(fd.get("desc") || "").trim();
+      const amount = Number(fd.get("amount"));
+      const targetMonth = String(fd.get("month") || month).trim() || month;
+      const recurring = Boolean(fd.get("recurring"));
+      if (!desc || !Number.isFinite(amount) || amount <= 0) return;
+      actions.add("incomes", { id: uid(), desc, amount: toBrl(amount), month: targetMonth, recurring });
     }
+
+    if (kind === "bill") {
+      const desc = String(fd.get("desc") || "").trim();
+      const amount = Number(fd.get("amount"));
+      const category = String(fd.get("category") || "Outros");
+      const due = String(fd.get("due") || `${month}-10`).trim() || `${month}-10`;
+      const recurring = Boolean(fd.get("recurring"));
+      const installments = recurring ? 1 : Math.min(120, Math.max(1, Number(fd.get("installments")) || 1));
+      const paid = Boolean(fd.get("paid"));
+      const dueMonth = due.slice(0, 7) || month;
+      if (!desc || !Number.isFinite(amount) || amount <= 0) return;
+      actions.add("bills", {
+        id: uid(),
+        desc,
+        amount: toBrl(amount),
+        category,
+        due,
+        paid,
+        installments,
+        recurring,
+        paidMonths: paid ? { [dueMonth]: true } : {},
+        discountsByMonth: {},
+      });
+    }
+
+    if (kind === "transfer") {
+      const person = String(fd.get("person") || "").trim();
+      const desc = String(fd.get("desc") || "").trim();
+      const amount = Number(fd.get("amount"));
+      const category = String(fd.get("category") || "Empréstimo");
+      const date = String(fd.get("date") || `${month}-10`).trim() || `${month}-10`;
+      const recurring = Boolean(fd.get("recurring"));
+      const installments = recurring ? 1 : Math.min(120, Math.max(1, Number(fd.get("installments")) || 1));
+      const done = Boolean(fd.get("done"));
+      const targetMonth = date.slice(0, 7) || month;
+      if (!person || !Number.isFinite(amount) || amount <= 0) return;
+      actions.add("transfers", {
+        id: uid(),
+        person,
+        desc: desc || person,
+        category,
+        amount: toBrl(amount),
+        date,
+        done,
+        installments,
+        recurring,
+        paidMonths: done ? { [targetMonth]: true } : {},
+        discountsByMonth: {},
+      });
+    }
+
+    if (kind === "purchase") {
+      const cardId = String(fd.get("cardId") || data.cards[0]?.id || "");
+      const desc = String(fd.get("desc") || "").trim();
+      const amount = Number(fd.get("amount"));
+      const category = String(fd.get("category") || "Outros");
+      const targetMonth = String(fd.get("month") || month).trim() || month;
+      const recurring = Boolean(fd.get("recurring"));
+      const installments = recurring ? 1 : Math.min(120, Math.max(1, Number(fd.get("installments")) || 1));
+      if (!cardId || !desc || !Number.isFinite(amount) || amount <= 0) return;
+      actions.add("purchases", {
+        id: uid(),
+        cardId,
+        desc,
+        amount: toBrl(amount),
+        installments,
+        month: targetMonth,
+        category,
+        recurring,
+        paidMonths: {},
+        refundsByMonth: {},
+      });
+    }
+
+    if (kind === "card") {
+      const name = String(fd.get("name") || "").trim();
+      const limit = Number(fd.get("limit"));
+      const kindCard = (String(fd.get("kindCard") || "credit") as CardKind) === "meal" ? "meal" : "credit";
+      const last4 = String(fd.get("last4") || "").replace(/\D/g, "").slice(0, 4);
+      const closingDay = Math.min(31, Math.max(1, Number(fd.get("closingDay")) || 28));
+      const dueDay = Math.min(31, Math.max(1, Number(fd.get("dueDay")) || 10));
+      if (!name || !Number.isFinite(limit) || limit < 0) return;
+      actions.add("cards", {
+        id: uid(),
+        name,
+        limit: toBrl(limit),
+        dueDay,
+        closingDay,
+        last4,
+        kind: kindCard,
+        paidInvoices: {},
+        mealAdjustmentsByMonth: {},
+        invoiceRefundsByMonth: {},
+      });
+    }
+
+    if (kind === "investment") {
+      const name = String(fd.get("name") || "").trim();
+      const invKind = String(fd.get("invKind") || "Caixinha");
+      const amount = Number(fd.get("amount"));
+      const targetMonth = String(fd.get("month") || month).trim() || month;
+      const note = String(fd.get("note") || "").trim();
+      if (!name || !Number.isFinite(amount) || amount <= 0) return;
+      actions.add("investments", {
+        id: uid(),
+        name,
+        kind: invKind,
+        amount: toBrl(amount),
+        month: targetMonth,
+        ...(note ? { note } : {}),
+      });
+    }
+
+    if (kind === "wish") {
+      const title = String(fd.get("title") || "").trim();
+      const targetAmount = Number(fd.get("targetAmount"));
+      const savedAmount = Number(fd.get("savedAmount") || 0);
+      const category = String(fd.get("category") || "Outros");
+      if (!title || !Number.isFinite(targetAmount) || targetAmount <= 0) return;
+      const safeSaved = Math.max(0, Number.isFinite(savedAmount) ? savedAmount : 0);
+      actions.add("wishes", {
+        id: uid(),
+        title,
+        targetAmount: toBrl(targetAmount),
+        savedAmount: toBrl(safeSaved),
+        category,
+        completed: safeSaved >= targetAmount,
+      });
+    }
+
+    onClose();
   }
 
   return (
-    <Modal open onClose={onClose} title={titles[kind]}>
-      <form onSubmit={submit}>
-        {kind === "income" && (
-          <>
-            <Field label="Descrição">
-              <input name="desc" className="vn-input" placeholder="Salário" />
-            </Field>
+    <Modal open={!!kind} onClose={onClose} title={kind ? TITLES[kind] : "Novo lançamento"}>
+      {kind === "income" && (
+        <form onSubmit={handleSubmit}>
+          <Field label="Descrição">
+            <input name="desc" placeholder="Ex: Salário / Vale" className="vn-input" required />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
             <Field label={`Valor (${sym})`}>
-              <input name="amount" type="number" step="0.01" className="vn-input" />
+              <input name="amount" type="number" step="0.01" min="0.01" className="vn-input" required />
             </Field>
-            <Field label="A partir do mês">
-              <input name="month" type="month" defaultValue={month} className="vn-input" />
+            <Field label="Mês">
+              <input name="month" type="month" defaultValue={month} className="vn-input" required />
             </Field>
-            <label className="mb-3 flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={incomeRecurring} onChange={(e) => setIncomeRecurring(e.target.checked)} className="accent-primary" />
-              Salário / renda fixa (repete todos os meses até mudar)
-            </label>
-          </>
-        )}
-        {kind === "bill" && (
-          <>
-            <Field label="Categoria">
-              <select name="category" value={billCategory} onChange={(e) => setBillCategory(e.target.value)} className="vn-input">
-                {CATEGORIES.map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
+          </div>
+          <label className="mb-4 flex items-center gap-2 text-sm">
+            <input type="checkbox" name="recurring" className="accent-primary" />
+            Repetir todo mês (mensal)
+          </label>
+          <Btn type="submit" className="w-full">Salvar</Btn>
+        </form>
+      )}
+
+      {kind === "bill" && (
+        <form onSubmit={handleSubmit}>
+          <Field label="Categoria">
+            <select name="category" defaultValue="Moradia" className="vn-input">
+              {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </Field>
+          <Field label="O que é / Descrição">
+            <input name="desc" placeholder="Ex: Empréstimo pessoal" className="vn-input" required />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={`Valor da parcela (${sym})`}>
+              <input name="amount" type="number" step="0.01" min="0.01" placeholder="176.94" className="vn-input" required />
             </Field>
+            <Field label="Parcelas (1 = à vista)">
+              <input name="installments" type="number" min={1} max={120} defaultValue={1} className="vn-input" />
+            </Field>
+          </div>
+          <Field label="Data da 1ª fatura / vencimento">
+            <input name="due" type="date" defaultValue={`${month}-10`} className="vn-input" required />
+          </Field>
+          <label className="mb-2 flex items-center gap-2 text-sm">
+            <input type="checkbox" name="recurring" className="accent-primary" />
+            Repetir todo mês (mensal)
+          </label>
+          <label className="mb-4 flex items-center gap-2 text-sm">
+            <input type="checkbox" name="paid" className="accent-primary" />
+            Já está paga
+          </label>
+          <Btn type="submit" className="w-full">Salvar</Btn>
+        </form>
+      )}
+
+      {kind === "transfer" && (
+        <form onSubmit={handleSubmit}>
+          <Field label="Pessoa">
+            <input name="person" placeholder="Ex: Marcia (Mãe)" className="vn-input" required />
+          </Field>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="O que é / Descrição">
-              <input name="desc" className="vn-input" placeholder={billMonthly || isBillSubscription ? "Compras / Internet" : "Empréstimo pessoal"} />
+              <input name="desc" placeholder="Ex: Empréstimo / Repasse" className="vn-input" />
             </Field>
-            {billMonthly || isBillSubscription ? (
-              <Field label={`Valor mensal (${sym})`}>
-                <input name="amount" type="number" step="0.01" className="vn-input" placeholder="500.00" />
-              </Field>
-            ) : (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field label={`Valor da parcela (${sym})`}>
-                  <input name="amount" type="number" step="0.01" className="vn-input" placeholder="176.94" />
-                </Field>
-                <Field label="Parcelas (1 = à vista)">
-                  <input name="installments" type="number" min={1} max={120} defaultValue={1} className="vn-input" />
-                </Field>
-              </div>
-            )}
-            <Field label={billMonthly || isBillSubscription ? "Início / dia de cobrança" : "Data da 1ª fatura / vencimento"}>
-              <input name="due" type="date" defaultValue={`${month}-10`} className="vn-input" />
+            <Field label="Categoria">
+              <select name="category" defaultValue="Empréstimo" className="vn-input">
+                {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
             </Field>
-            <label className="mb-3 flex items-center gap-2 text-sm">
-              <input
-                name="recurring"
-                type="checkbox"
-                checked={billMonthly || isBillSubscription}
-                disabled={isBillSubscription}
-                onChange={(e) => setBillMonthly(e.target.checked)}
-                className="accent-primary"
-              />
-              Repetir todo mês (mensal)
-            </label>
-            <label className="mb-3 flex items-center gap-2 text-sm">
-              <input name="paid" type="checkbox" className="accent-[var(--success)]" /> Já está paga
-            </label>
-          </>
-        )}
-        {kind === "transfer" && (
-          <>
-            <Field label="Pessoa">
-              <input name="person" className="vn-input" placeholder="Maria" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={`Valor da parcela / repasse (${sym})`}>
+              <input name="amount" type="number" step="0.01" min="0.01" placeholder="517.04" className="vn-input" required />
+            </Field>
+            <Field label="Parcelas (1 = à vista)">
+              <input name="installments" type="number" min={1} max={120} defaultValue={1} className="vn-input" />
+            </Field>
+          </div>
+          <Field label="Data de referência / vencimento">
+            <input name="date" type="date" defaultValue={`${month}-10`} className="vn-input" required />
+          </Field>
+          <label className="mb-2 flex items-center gap-2 text-sm">
+            <input type="checkbox" name="recurring" className="accent-primary" />
+            Repetir todo mês (mensal)
+          </label>
+          <label className="mb-4 flex items-center gap-2 text-sm">
+            <input type="checkbox" name="done" className="accent-primary" />
+            Já está enviada neste mês
+          </label>
+          <Btn type="submit" className="w-full">Salvar</Btn>
+        </form>
+      )}
+
+      {kind === "purchase" && (
+        <form onSubmit={handleSubmit}>
+          <Field label="Cartão">
+            <select name="cardId" defaultValue={data.cards[0]?.id ?? ""} className="vn-input">
+              {data.cards.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Descrição">
+            <input name="desc" placeholder="Ex: Mercado / Assinatura" className="vn-input" required />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={`Valor (${sym})`}>
+              <input name="amount" type="number" step="0.01" min="0.01" className="vn-input" required />
+            </Field>
+            <Field label="Parcelas (1 = à vista)">
+              <input name="installments" type="number" min={1} max={120} defaultValue={1} className="vn-input" />
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Categoria">
+              <select name="category" defaultValue="Outros" className="vn-input">
+                {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </Field>
+            <Field label="Mês inicial">
+              <input name="month" type="month" defaultValue={month} className="vn-input" required />
+            </Field>
+          </div>
+          <label className="mb-4 flex items-center gap-2 text-sm">
+            <input type="checkbox" name="recurring" className="accent-primary" />
+            Repetir todo mês (assinatura recorrente)
+          </label>
+          <Btn type="submit" className="w-full">Salvar</Btn>
+        </form>
+      )}
+
+      {kind === "card" && (
+        <form onSubmit={handleSubmit}>
+          <Field label="Nome do cartão">
+            <input name="name" placeholder="Ex: Nubank / Pluxee" className="vn-input" required />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Tipo">
+              <select name="kindCard" defaultValue="credit" className="vn-input">
+                <option value="credit">Crédito</option>
+                <option value="meal">Vale-refeição</option>
+              </select>
+            </Field>
+            <Field label={`Limite / Recarga (${sym})`}>
+              <input name="limit" type="number" step="0.01" min="0" className="vn-input" required />
+            </Field>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <Field label="Final (4 dígitos)">
+              <input name="last4" maxLength={4} placeholder="1234" className="vn-input" />
+            </Field>
+            <Field label="Fechamento">
+              <input name="closingDay" type="number" min={1} max={31} defaultValue={28} className="vn-input" />
+            </Field>
+            <Field label="Vencimento">
+              <input name="dueDay" type="number" min={1} max={31} defaultValue={10} className="vn-input" />
+            </Field>
+          </div>
+          <Btn type="submit" className="w-full">Salvar</Btn>
+        </form>
+      )}
+
+      {kind === "investment" && (
+        <form onSubmit={handleSubmit}>
+          <Field label="Nome">
+            <input name="name" placeholder="Ex: Reserva de emergência" className="vn-input" required />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Tipo">
+              <select name="invKind" defaultValue="Caixinha" className="vn-input">
+                {INVESTMENT_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
+              </select>
             </Field>
             <Field label={`Valor (${sym})`}>
-              <input name="amount" type="number" step="0.01" className="vn-input" />
+              <input name="amount" type="number" step="0.01" min="0.01" className="vn-input" required />
             </Field>
-            <Field label="Data">
-              <input name="date" type="date" defaultValue={`${month}-05`} className="vn-input" />
+          </div>
+          <Field label="Mês">
+            <input name="month" type="month" defaultValue={month} className="vn-input" required />
+          </Field>
+          <Field label="Observação">
+            <input name="note" className="vn-input" />
+          </Field>
+          <Btn type="submit" className="w-full">Salvar</Btn>
+        </form>
+      )}
+
+      {kind === "wish" && (
+        <form onSubmit={handleSubmit}>
+          <Field label="Título">
+            <input name="title" className="vn-input" required />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={`Meta (${sym})`}>
+              <input name="targetAmount" type="number" step="0.01" min="0.01" className="vn-input" required />
             </Field>
-          </>
-        )}
-        {kind === "card" && (
-          <>
-            <Field label="Tipo">
-              <select value={cardKind} onChange={(e) => setCardKind(e.target.value as CardKind)} className="vn-input">
-                <option value="credit">Cartão de crédito</option>
-                <option value="meal">Vale-refeição / benefício (ex.: Pluxee)</option>
-              </select>
+            <Field label={`Guardado (${sym})`}>
+              <input name="savedAmount" type="number" step="0.01" min="0" defaultValue={0} className="vn-input" />
             </Field>
-            <Field label="Nome do cartão">
-              <input name="name" className="vn-input" placeholder={cardKind === "meal" ? "Pluxee" : "Nubank"} />
-            </Field>
-            <Field label={cardKind === "meal" ? `Saldo disponível (${sym})` : `Limite (${sym})`}>
-              <input name="limit" type="number" step="0.01" className="vn-input" />
-            </Field>
-            {cardKind === "credit" && (
-              <>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Field label="Melhor dia de compra">
-                    <input name="closingDay" type="number" min={1} max={31} placeholder="Ex: 3" className="vn-input" />
-                  </Field>
-                  <Field label="Dia de vencimento">
-                    <input name="dueDay" type="number" min={1} max={31} defaultValue={10} className="vn-input" />
-                  </Field>
-                </div>
-                <Field label="Fatura que está recebendo compras">
-                  <input name="invoiceMonth" type="month" defaultValue={month} className="vn-input" />
-                </Field>
-              </>
-            )}
-            <Field label="Final do cartão (4 dígitos, para o webhook)">
-              <input name="last4" inputMode="numeric" maxLength={4} pattern="\d{4}" className="vn-input" placeholder="1234" />
-            </Field>
-          </>
-        )}
-        {kind === "purchase" && (
-          <>
-            <Field label="Cartão">
-              <select name="cardId" defaultValue={activeCard?.id} onChange={(e) => setSelectedCardId(e.target.value)} className="vn-input">
-                {data.cards.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                    {c.kind === "meal" ? " (Refeição)" : ""}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Descrição">
-              <input name="desc" className="vn-input" placeholder={isMealSelected ? "Almoço" : "Notebook"} />
-            </Field>
-            {isMealSelected ? (
-              <Field label={`Valor gasto (${sym})`}>
-                <input name="amount" type="number" step="0.01" className="vn-input" />
-              </Field>
-            ) : (
-              <>
-                <label className="mb-3 flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={recurring} onChange={(e) => setRecurring(e.target.checked)} className="accent-primary" />
-                  Assinatura recorrente (repete todo mês até cancelar)
-                </label>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Field label={recurring ? `Valor mensal (${sym})` : `Valor total (${sym})`}>
-                    <input name="amount" type="number" step="0.01" className="vn-input" />
-                  </Field>
-                  {!recurring && (
-                    <Field label="Parcelas">
-                      <input name="installments" type="number" min={1} max={48} defaultValue={1} className="vn-input" />
-                    </Field>
-                  )}
-                </div>
-                <Field label="Categoria">
-                  <select name="category" className="vn-input">
-                    {CATEGORIES.map((c) => (
-                      <option key={c}>{c}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Fatura de cobrança">
-                  <input key={defaultPurchaseMonth} name="month" type="month" defaultValue={defaultPurchaseMonth} className="vn-input" />
-                </Field>
-              </>
-            )}
-          </>
-        )}
-        {err && <p className="mb-3 text-xs text-destructive">{err}</p>}
-        <Btn type="submit" className="w-full">
-          Salvar
-        </Btn>
-      </form>
+          </div>
+          <Field label="Categoria">
+            <select name="category" defaultValue="Outros" className="vn-input">
+              {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </Field>
+          <Btn type="submit" className="w-full">Salvar</Btn>
+        </form>
+      )}
     </Modal>
   );
 }
