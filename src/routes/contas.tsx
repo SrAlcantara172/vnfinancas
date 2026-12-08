@@ -171,7 +171,6 @@ export function Page() {
       <CardBox
         title="Contas, assinaturas e empréstimos"
         sub={<span className="tabular-nums">Pendente: {brl(pend, hide)}</span>}
-        className="vn-card-glow"
         action={<Btn onClick={() => f.open("bill")}><Plus className="h-4 w-4" />Adicionar</Btn>}
       >
         {list.length === 0 ? (
