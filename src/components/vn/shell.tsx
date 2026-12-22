@@ -16,9 +16,11 @@ import {
   Receipt,
   Wallet,
 } from "lucide-react";
-import { actions, addMonths, auth, monthLabel, useVn } from "@/lib/vn-store";
+import { actions, addMonths, auth, useVn } from "@/lib/vn-store";
 import { EntryModal, type FormKind } from "./forms";
 import { Logo, Modal } from "./ui";
+
+export { Logo } from "./ui";
 
 const nav = [
   { to: "/", label: "Visão geral", mobileLabel: "Visão", icon: LayoutDashboard },
@@ -30,26 +32,39 @@ const nav = [
   { to: "/desejos", label: "Desejos", mobileLabel: "Desejos", icon: Gift },
 ] as const;
 
+export function formatMonthPtBr(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  if (!y || !m) return ym;
+  const formatted = new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString("pt-BR", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  return formatted.toLowerCase();
+}
+
 export function MonthBar() {
   const { month, hide } = useVn();
   const toggleLabel = hide ? "Mostrar valores" : "Ocultar valores";
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <div className="flex items-center rounded-md border border-border bg-card">
         <button
           type="button"
           aria-label="Mês anterior"
           onClick={() => actions.setMonth(addMonths(month, -1))}
-          className="min-h-10 p-2 text-muted-foreground transition-colors hover:text-foreground"
+          className="min-h-10 p-2 text-slate-300 transition-colors hover:text-foreground"
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
-        <span className="min-w-32 text-center text-sm capitalize text-foreground">{monthLabel(month)}</span>
+        <span className="min-w-40 px-2 text-center text-[13.5px] font-medium text-foreground">
+          {formatMonthPtBr(month)}
+        </span>
         <button
           type="button"
           aria-label="Próximo mês"
           onClick={() => actions.setMonth(addMonths(month, 1))}
-          className="min-h-10 p-2 text-muted-foreground transition-colors hover:text-foreground"
+          className="min-h-10 p-2 text-slate-300 transition-colors hover:text-foreground"
         >
           <ChevronRight className="h-4 w-4" />
         </button>
@@ -60,10 +75,10 @@ export function MonthBar() {
         title={toggleLabel}
         aria-pressed={hide}
         onClick={actions.toggleHide}
-        className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+        className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-[13px] font-medium text-slate-200 transition-colors hover:text-foreground"
       >
         {hide ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-        <span className="hidden sm:inline">{toggleLabel}</span>
+        <span>{toggleLabel}</span>
       </button>
     </div>
   );
@@ -79,13 +94,13 @@ function CurrencySwitch() {
   return (
     <div className="flex items-center gap-2">
       <span
-        className="hidden whitespace-nowrap text-xs text-slate-300 tabular-nums sm:inline"
-        title={rateLive ? "Cotação atualizada" : "Cotação estimada (sem conexão com a API)"}
+        className="hidden whitespace-nowrap text-[13px] tabular-nums text-slate-300 sm:inline"
+        title={rateLive ? "Cotação atualizada" : "Cotação estimada"}
       >
         1 € = R$ {fmt}
         {rateLive ? "" : " ~"}
       </span>
-      <div role="group" aria-label="Moeda" className="flex rounded-md border border-border bg-card p-0.5 text-xs">
+      <div role="group" aria-label="Moeda" className="flex rounded-md border border-border bg-card p-0.5 text-[13px]">
         {opts.map(([c, s]) => (
           <button
             key={c}
@@ -111,12 +126,12 @@ function DashboardSkeleton() {
         <div className="flex items-center justify-between border-b border-border pb-4">
           <div className="flex items-center gap-3">
             <Logo />
-            <span className="inline-flex items-center gap-2 text-xs text-slate-300">
+            <span className="inline-flex items-center gap-2 text-[13px] text-slate-300">
               <span className="h-2 w-2 animate-pulse rounded-full bg-primary" />
               Carregando finanças...
             </span>
           </div>
-          <div className="h-9 w-36 animate-pulse rounded-md bg-muted" />
+          <div className="h-9 w-40 animate-pulse rounded-md bg-muted" />
         </div>
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="h-36 animate-pulse rounded-2xl border border-border bg-card/70" />
@@ -127,10 +142,6 @@ function DashboardSkeleton() {
           <div className="h-28 animate-pulse rounded-2xl border border-border bg-card/70" />
           <div className="h-28 animate-pulse rounded-2xl border border-border bg-card/70" />
           <div className="h-28 animate-pulse rounded-2xl border border-border bg-card/70" />
-        </div>
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="h-64 animate-pulse rounded-2xl border border-border bg-card/70" />
-          <div className="h-64 animate-pulse rounded-2xl border border-border bg-card/70" />
         </div>
       </div>
     </div>
@@ -156,13 +167,13 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
   if (!user) return <div className="min-h-screen bg-background" />;
 
   const linkCls =
-    "flex min-h-10 items-center gap-3 rounded-md px-3 py-2 text-sm text-slate-300 transition-colors hover:bg-accent hover:text-foreground";
+    "flex min-h-10 items-center gap-3 rounded-md px-3 py-2 text-[13.5px] text-slate-300 transition-colors hover:bg-accent hover:text-foreground";
 
   return (
-    <div className="flex min-h-screen w-full bg-background text-[13.5px] leading-relaxed">
-      <aside className="sticky top-0 hidden h-screen w-56 shrink-0 flex-col border-r border-border bg-card/40 p-4 md:flex">
+    <div className="flex min-h-screen w-full bg-background text-[13.5px] leading-relaxed [&_[type='date']::-webkit-calendar-picker-indicator]:invert [&_[type='month']::-webkit-calendar-picker-indicator]:invert">
+      <aside className="sticky top-0 hidden min-h-screen w-64 shrink-0 flex-col border-r border-border bg-card/40 p-4 md:flex">
         <Logo />
-        <p className="mb-2 mt-6 px-3 text-xs font-medium uppercase tracking-wider text-slate-400">Finanças</p>
+        <p className="mb-2 mt-6 px-3 text-[13px] font-medium uppercase tracking-wider text-slate-300">Finanças</p>
         <nav aria-label="Navegação principal" className="space-y-1">
           {nav.map((n) => (
             <Link
@@ -173,36 +184,42 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
               activeOptions={{ exact: true }}
             >
               <n.icon className="h-4 w-4 shrink-0" />
-              <span className="truncate">{n.label}</span>
+              <span>{n.label}</span>
             </Link>
           ))}
         </nav>
 
-        <div className="mt-auto flex items-center gap-2.5 border-t border-border pt-4">
-          <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary/20 text-xs font-semibold text-primary">
-            {user.name.slice(0, 2).toUpperCase()}
+        <div className="mt-auto border-t border-border pt-4">
+          <div className="flex items-start gap-2.5">
+            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary/20 text-xs font-semibold text-primary">
+              {user.name.slice(0, 2).toUpperCase()}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="whitespace-normal break-words text-[13px] font-medium leading-snug text-foreground">
+                {user.name}
+              </p>
+              <p className="mt-0.5 whitespace-normal break-all text-[13px] leading-snug text-slate-300">
+                {user.email}
+              </p>
+            </div>
           </div>
-          <div className="min-w-0 flex-1 pr-1">
-            <p className="truncate text-sm font-medium leading-tight text-foreground">{user.name}</p>
-            <p className="truncate text-xs text-slate-400">{user.email}</p>
+          <div className="mt-3 flex items-center gap-2">
+            <Link
+              to="/integracao"
+              className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-[13px] text-slate-200 hover:bg-accent"
+            >
+              <Plug className="h-3.5 w-3.5" />
+              Integração
+            </Link>
+            <button
+              type="button"
+              onClick={() => auth.signOut()}
+              className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-[13px] text-slate-200 hover:bg-accent"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sair
+            </button>
           </div>
-          <Link
-            to="/integracao"
-            aria-label="Integração MacroDroid"
-            title="Integração MacroDroid"
-            className="grid h-9 w-9 shrink-0 place-items-center rounded text-slate-300 hover:bg-accent hover:text-foreground"
-          >
-            <Plug className="h-4 w-4" />
-          </Link>
-          <button
-            type="button"
-            aria-label="Sair"
-            title="Sair"
-            onClick={() => auth.signOut()}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded text-slate-300 hover:bg-accent hover:text-foreground"
-          >
-            <LogOut className="h-4 w-4" />
-          </button>
         </div>
       </aside>
 
@@ -211,7 +228,7 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
           <div className="md:hidden">
             <Logo />
           </div>
-          <p className="hidden text-sm text-slate-300 md:block">
+          <p className="hidden text-[13.5px] text-slate-300 md:block">
             Meu espaço / <span className="font-medium text-foreground">{title}</span>
           </p>
           <div className="flex items-center gap-2">
@@ -224,21 +241,10 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
               <Plus className="h-4 w-4" />
               Novo lançamento
             </button>
-            <Link to="/integracao" aria-label="Integração MacroDroid" className="grid h-10 w-10 place-items-center text-slate-300 md:hidden">
-              <Plug className="h-4 w-4" />
-            </Link>
-            <button
-              type="button"
-              aria-label="Sair"
-              onClick={() => auth.signOut()}
-              className="grid h-10 w-10 place-items-center text-slate-300 md:hidden"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pb-32 pt-6 md:px-6 xl:px-8 md:pb-10">
+        <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pb-28 pt-6 md:px-6 xl:px-8 md:pb-10">
           {error && (
             <div
               role="alert"
@@ -262,7 +268,7 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
           <Link
             key={n.to}
             to={n.to}
-            className="flex min-h-12 min-w-[64px] shrink-0 flex-col items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-slate-300 transition-colors"
+            className="flex min-h-12 min-w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[12px] text-slate-300 transition-colors"
             activeProps={{ className: "bg-primary/15 text-primary font-medium" }}
             activeOptions={{ exact: true }}
           >
@@ -271,15 +277,6 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
           </Link>
         ))}
       </nav>
-
-      <button
-        type="button"
-        aria-label="Novo lançamento"
-        onClick={() => setPicker(true)}
-        className="fixed bottom-20 right-4 z-40 grid h-14 w-14 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30 transition-transform active:scale-95 md:hidden"
-      >
-        <Plus className="h-6 w-6" />
-      </button>
 
       <Modal open={picker} onClose={() => setPicker(false)} title="O que deseja lançar?">
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

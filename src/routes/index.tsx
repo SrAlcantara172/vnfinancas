@@ -29,7 +29,7 @@ import {
   YAxis,
 } from "recharts";
 import { Shell, MonthBar, useForm } from "@/components/vn/shell";
-import { Btn, CardBox, Empty, Field, Modal } from "@/components/vn/ui";
+import { Btn, CardBox, CardLimitBar, Empty, Field, Modal } from "@/components/vn/ui";
 import {
   actions,
   addMonths,
@@ -408,15 +408,11 @@ function Page() {
                       </div>
                     </div>
                     {c.limit > 0 && (
-                      <div className="mt-2">
-                        <div className="mb-1 flex justify-between text-[11px] text-slate-400">
-                          <span>Limite usado: {pctUsed}%</span>
-                          <span className="tabular-nums">{brl(used, hide)} / {brl(c.limit, hide)}</span>
-                        </div>
-                        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                          <div className="h-full rounded-full bg-primary" style={{ width: `${pctUsed}%` }} />
-                        </div>
-                      </div>
+                      <CardLimitBar
+                        usedLabel={brl(used, hide)}
+                        limitLabel={brl(c.limit, hide)}
+                        pct={pctUsed}
+                      />
                     )}
                   </div>
                 );
