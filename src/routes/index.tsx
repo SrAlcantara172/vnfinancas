@@ -1,52 +1,45 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   ArrowLeftRight,
-  CalendarDays,
   Check,
-  ChevronRight,
   CreditCard,
-  Gift,
-  Pencil,
-  Percent,
-  PiggyBank,
+  Landmark,
+  Plus,
   Receipt,
-  Repeat,
-  Trash2,
+  Sparkles,
   TrendingUp,
   Wallet,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import { Shell, MonthBar, useForm } from "@/components/vn/shell";
-import { Btn, CardBox, CardLimitBar, Empty, Field, Modal } from "@/components/vn/ui";
+import { MonthBar, Shell, useForm } from "@/components/vn/shell";
+import { Btn, CardBox, CardLimitBar, Empty, Kpi, Modal, Progress } from "@/components/vn/ui";
+import { purchaseBaseInvoiceMonth } from "@/lib/card-cycle";
 import {
   actions,
-  addMonths,
   billDiscountInMonth,
   billEffectiveAmount,
+  billEndMonth,
   billInstallmentNum,
+  billRemainingAmount,
   brl,
   CATEGORIES,
+  incomeInMonth,
   installmentIn,
   invoice,
+  invoicePending,
   isBillPaid,
   isInvoicePaid,
   isMealCard,
+  isPurchasePaid,
+  isRecurringBill,
+  isRecurringIncome,
   isRecurringTransfer,
   isTransferDone,
   mealAvailableInMonth,
+  monthDiff,
   monthLabel,
+  purchaseGrossInMonth,
+  purchaseRefundInMonth,
   shortMonthLabel,
   summary,
   toBrl,
@@ -57,737 +50,656 @@ import {
   transferRemainingAmount,
   usedLimit,
   useVn,
+  type Bill,
+  type Card,
+  type Purchase,
   type Transfer,
 } from "@/lib/vn-store";
 
 export const Route = createFileRoute("/")({
-  head: () => ({
-    meta: [
-      { title: "Visão geral — VnFinanças" },
-      { name: "description", content: "Resumo financeiro mensal, saldo em conta, contas, cartões e cofrinho." },
-    ],
-  }),
-  component: () => <Shell title="Visão geral"><Page /></Shell>,
+  head: () => ({ meta: [{ title: "VnFinanças — Dashboard" }] }),
+  component: () => (
+    <Shell title="Visão geral">
+      <Dashboard />
+    </Shell>
+  ),
 });
 
-const CATEGORY_COLORS: Record<string, string> = {
-  Moradia: "#3B82F6",
-  Alimentação: "#22C55E",
-  Transporte: "#06B6D4",
-  Saúde: "#14B8A6",
-  Lazer: "#EC4899",
-  Educação: "#60A5FA",
-  Assinaturas: "#F59E0B",
-  Empréstimo: "#6366F1",
-  Transferências: "#F43F5E",
-  Outros: "#A855F7",
-};
-
-const TOOLTIP_STYLE = {
-  backgroundColor: "#090d16",
-  borderColor: "#1e293b",
-  borderWidth: 1,
-  borderStyle: "solid" as const,
-  borderRadius: "10px",
-  color: "#f8fafc",
-  fontSize: "12px",
-  boxShadow: "0 12px 28px rgba(0, 0, 0, 0.55)",
-};
-
-function formatCompactAxis(value: number, sym: string): string {
-  if (Math.abs(value) >= 1000) {
-    const k = (value / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
-    return `${sym} ${k} mil`;
-  }
-  return `${sym} ${value}`;
-}
-
-function Page() {
-  const { user, data, month, hide, currency, rate } = useVn();
+function Dashboard() {
+  const { data, month, hide, currency, rate, rateLive } = useVn();
   const f = useForm();
   const s = summary(data, month);
-  const [editingTransfer, setEditingTransfer] = useState<Transfer | null>(null);
-  const [discountTransfer, setDiscountTransfer] = useState<Transfer | null>(null);
   const sym = currency === "EUR" ? "€" : "R$";
+  const fromBrl = (v: number) => Number((currency === "EUR" ? v / rate : v).toFixed(2));
 
-  const fromBrlInput = (v: number) => Number((currency === "EUR" ? v / rate : v).toFixed(2));
-  const convertDisplay = (v: number) => Number((currency === "EUR" ? v / rate : v).toFixed(2));
+  const [discountModal, setDiscountModal] = useState<{
+    kind: "bill" | "transfer";
+    id: string;
+    desc: string;
+    baseAmount: number;
+    currentDiscount: number;
+  } | null>(null);
+  const [discountInput, setDiscountInput] = useState("");
 
-  const firstName = (user?.name || user?.email?.split("@")[0] || "Vinicius").split(" ")[0]!;
-  const totalOutMonth = Math.round((s.expenses + s.transfersTotal) * 100) / 100;
-  const committedPct = s.income > 0 ? Math.max(0, Math.round((totalOutMonth / s.income) * 100)) : 0;
-  const paidPct = s.income > 0 ? Math.max(0, Math.min(100, Math.round((s.paidOutTotal / s.income) * 100))) : 0;
-  const activeWishes = data.wishes.filter((w) => !w.completed);
+  const [refundModal, setRefundModal] = useState<{
+    kind: "purchase" | "invoice";
+    id: string;
+    desc: string;
+    baseAmount: number;
+    currentRefund: number;
+  } | null>(null);
+  const [refundInput, setRefundInput] = useState("");
+
+  const [moveModal, setMoveModal] = useState<{ purchase: Purchase; partAmount: number } | null>(null);
+
+  const incomes = data.incomes.filter((i) => incomeInMonth(i, month));
+  const bills = data.bills.filter((b) => billInstallmentNum(b, month) > 0);
+  const transfers = data.transfers.filter((t) => transferInstallmentNum(t, month) > 0);
   const creditCards = data.cards.filter((c) => c.kind !== "meal");
   const mealCards = data.cards.filter((c) => c.kind === "meal");
-  const activeTransfers = data.transfers.filter((t) => transferInstallmentNum(t, month) > 0);
+  const totalLimit = creditCards.reduce((acc, c) => acc + c.limit, 0);
+  const totalUsed = creditCards.reduce((acc, c) => acc + usedLimit(data, c.id, month), 0);
+  const limitPct = totalLimit > 0 ? Math.round((totalUsed / totalLimit) * 100) : 0;
 
-  const monthBills = data.bills
-    .filter((b) => billInstallmentNum(b, month) > 0)
-    .sort((a, b) => a.due.slice(8, 10).localeCompare(b.due.slice(8, 10)) || a.desc.localeCompare(b.desc));
-  const upcomingBills = monthBills.filter((b) => !isBillPaid(b, month)).slice(0, 5);
+  const byCat = CATEGORIES.map((cat) => {
+    const fromBills = bills.filter((b) => b.category === cat).reduce((acc, b) => acc + billEffectiveAmount(b, month), 0);
+    const fromTransfers = transfers
+      .filter((t) => (t.category || "Outros") === cat)
+      .reduce((acc, t) => acc + transferEffectiveAmount(t, month), 0);
+    const fromCards = data.purchases
+      .filter((p) => !isMealCard(data, p.cardId) && p.category === cat)
+      .reduce((acc, p) => acc + installmentIn(p, month), 0);
+    return { cat, total: fromBills + fromTransfers + fromCards };
+  })
+    .filter((x) => x.total > 0)
+    .sort((a, b) => b.total - a.total);
+  const maxCat = byCat[0]?.total ?? 1;
 
-  const categoryTotalsBrl = new Map<string, number>();
-  for (const b of monthBills) {
-    const cat = b.category || "Outros";
-    const val = billEffectiveAmount(b, month);
-    if (val > 0) categoryTotalsBrl.set(cat, (categoryTotalsBrl.get(cat) ?? 0) + val);
-  }
-  for (const p of data.purchases) {
-    if (isMealCard(data, p.cardId)) continue;
-    const val = installmentIn(p, month);
-    if (val > 0) {
-      const cat = p.category || "Outros";
-      categoryTotalsBrl.set(cat, (categoryTotalsBrl.get(cat) ?? 0) + val);
-    }
-  }
-  for (const t of activeTransfers) {
-    const val = transferEffectiveAmount(t, month);
-    if (val > 0) {
-      const cat = t.category || "Transferências";
-      categoryTotalsBrl.set(cat, (categoryTotalsBrl.get(cat) ?? 0) + val);
-    }
+  function openBillDiscount(b: Bill) {
+    const cur = billDiscountInMonth(b, month);
+    setDiscountInput(String(fromBrl(cur)));
+    setDiscountModal({ kind: "bill", id: b.id, desc: b.desc, baseAmount: b.amount, currentDiscount: cur });
   }
 
-  const totalCategoriesBrl = Array.from(categoryTotalsBrl.values()).reduce((a, b) => a + b, 0);
-  const categoryChartData = Array.from(categoryTotalsBrl.entries())
-    .map(([name, amountBrl]) => ({
-      name,
-      amountBrl,
-      value: convertDisplay(amountBrl),
-      pct: totalCategoriesBrl > 0 ? Math.round((amountBrl / totalCategoriesBrl) * 100) : 0,
-      color: CATEGORY_COLORS[name] ?? "#94A3B8",
-    }))
-    .sort((a, b) => b.amountBrl - a.amountBrl);
+  function openTransferDiscount(t: Transfer) {
+    const cur = transferDiscountInMonth(t, month);
+    setDiscountInput(String(fromBrl(cur)));
+    setDiscountModal({ kind: "transfer", id: t.id, desc: t.desc || t.person, baseAmount: t.amount, currentDiscount: cur });
+  }
 
-  const currentYm = new Date().toISOString().slice(0, 7);
-  const monthlyHistoryData = [-3, -2, -1, 0, 1, 2].map((offset) => {
-    const ymKey = addMonths(month, offset);
-    const sumM = summary(data, ymKey);
-    const spentM = Math.round((sumM.expenses + sumM.transfersTotal) * 100) / 100;
-    const isProjection = ymKey > currentYm;
-    return {
-      monthKey: ymKey,
-      label: `${shortMonthLabel(ymKey).replace("./", "/")}${isProjection ? " (proj.)" : ""}`,
-      income: convertDisplay(sumM.income),
-      spent: convertDisplay(spentM),
-      incomeBrl: sumM.income,
-      spentBrl: spentM,
-      isProjection,
-    };
-  });
-
-  const now = new Date();
-  const dateLine = `${now.toLocaleDateString("pt-BR", { weekday: "long" }).replace(/^./, (c) => c.toUpperCase())}, ${now.getDate()} de ${now.toLocaleDateString("pt-BR", { month: "long" })}`;
-  const barColor = committedPct >= 90 ? "#EF4444" : committedPct >= 70 ? "#F59E0B" : "#22C55E";
-  const sameProjectedAndAccount = Math.abs(s.free - s.expectedInAccount) < 0.01;
-
-  function saveTransferEdit(e: FormEvent<HTMLFormElement>) {
+  function submitDiscount(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!editingTransfer) return;
-    const fd = new FormData(e.currentTarget);
-    const person = String(fd.get("person") || "").trim();
-    const desc = String(fd.get("desc") || "").trim();
-    const rawAmount = Number(fd.get("amount"));
-    const category = String(fd.get("category") || editingTransfer.category || "Outros");
-    const date = String(fd.get("date") || editingTransfer.date || `${month}-10`).trim() || `${month}-10`;
-    const recurring = Boolean(fd.get("recurring"));
-    const installments = recurring ? 1 : Math.min(120, Math.max(1, Number(fd.get("installments")) || editingTransfer.installments || 1));
-    if (!person || !Number.isFinite(rawAmount) || rawAmount <= 0) return;
-    actions.update("transfers", editingTransfer.id, {
-      person,
-      desc: desc || person,
-      amount: toBrl(rawAmount),
-      category,
-      date,
-      recurring,
-      installments,
-    });
-    setEditingTransfer(null);
+    if (!discountModal) return;
+    const val = Math.max(0, Number(String(discountInput).replace(",", ".")) || 0);
+    const brlVal = toBrl(val);
+    if (discountModal.kind === "bill") {
+      actions.setBillDiscount(discountModal.id, month, brlVal);
+    } else {
+      actions.setTransferDiscount(discountModal.id, month, brlVal);
+    }
+    setDiscountModal(null);
   }
 
-  function saveTransferDiscount(e: FormEvent<HTMLFormElement>) {
+  function openPurchaseRefund(p: Purchase) {
+    const gross = p.recurring ? p.amount : purchaseGrossInMonth(p, month);
+    const cur = purchaseRefundInMonth(p, month);
+    setRefundInput(String(fromBrl(cur)));
+    setRefundModal({ kind: "purchase", id: p.id, desc: p.desc, baseAmount: gross, currentRefund: cur });
+  }
+
+  function openInvoiceRefund(c: Card) {
+    const cur = Number(c.invoiceRefundsByMonth?.[month] ?? 0);
+    const grossInv = invoice(data, c.id, month) + cur;
+    setRefundInput(String(fromBrl(cur)));
+    setRefundModal({ kind: "invoice", id: c.id, desc: `Fatura ${c.name}`, baseAmount: grossInv, currentRefund: cur });
+  }
+
+  function submitRefund(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!discountTransfer) return;
-    const fd = new FormData(e.currentTarget);
-    const rawDiscount = Number(fd.get("discount"));
-    actions.setTransferDiscount(discountTransfer.id, month, Number.isFinite(rawDiscount) && rawDiscount > 0 ? toBrl(rawDiscount) : 0);
-    setDiscountTransfer(null);
+    if (!refundModal) return;
+    const val = Math.max(0, Number(String(refundInput).replace(",", ".")) || 0);
+    const brlVal = toBrl(val);
+    if (refundModal.kind === "purchase") {
+      actions.setPurchaseRefund(refundModal.id, month, brlVal);
+    } else {
+      actions.setInvoiceRefund(refundModal.id, month, brlVal);
+    }
+    setRefundModal(null);
   }
 
   return (
     <>
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="text-xs text-slate-400">{dateLine}</p>
-          <h1 className="mt-0.5 text-2xl font-semibold text-foreground">Boa noite, {firstName}.</h1>
-          <p className="text-sm text-slate-300">Seu resumo financeiro do mês.</p>
-        </div>
-        <MonthBar />
-      </div>
-
-      {/* KPIs principais */}
-      <div className="mb-4 grid gap-4 lg:grid-cols-2">
-        <div className={`vn-card ${committedPct >= 90 ? "vn-card-glow-danger" : "vn-card-glow"} rounded-2xl p-4 sm:p-5`}>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium uppercase tracking-wider text-slate-300">
-            <h2 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-foreground">
-              <TrendingUp className="h-3.5 w-3.5 text-success" />
-              Saldo livre projetado
-            </h2>
-            <span className="tabular-nums font-semibold" style={{ color: barColor }}>
-              {committedPct}% comprometido
+          <h1 className="text-2xl font-semibold tracking-tight">Visão geral</h1>
+          <p className="text-[13.5px] text-slate-300">
+            Resumo de {monthLabel(month)} ·{" "}
+            <span className="tabular-nums text-slate-200">
+              € 1 = {rate.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BRL
             </span>
-          </div>
-          <p className={`tabular-nums mt-2 text-3xl font-bold ${s.free < 0 ? "text-destructive" : "text-success"}`}>
-            {brl(s.free, hide)}
-          </p>
-          <p className="mt-1 text-xs text-slate-300">
-            Estimativa ao fim do mês após todas as contas, faturas e transferências previstas.
-          </p>
-          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted">
-            <div className="h-full rounded-full transition-all duration-300" style={{ width: `${Math.min(100, committedPct)}%`, background: barColor }} />
-          </div>
-        </div>
-
-        <div className="vn-card vn-card-glow-blue rounded-2xl p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium uppercase tracking-wider text-slate-300">
-            <h2 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-foreground">
-              <Wallet className="h-3.5 w-3.5 text-primary" />
-              Deveria ter em conta agora
-            </h2>
-            <span className="tabular-nums text-primary">{paidPct}% já pago</span>
-          </div>
-          <p className={`tabular-nums mt-2 text-3xl font-bold ${s.expectedInAccount < 0 ? "text-destructive" : "text-foreground"}`}>
-            {brl(s.expectedInAccount, hide)}
-          </p>
-          <p className="mt-1 text-xs text-slate-300">
-            {sameProjectedAndAccount
-              ? "Igual ao saldo livre projetado porque nada do mês foi pago ainda."
-              : `Renda (${brl(s.income, hide)}) − Já pago (${brl(s.paidOutTotal, hide)}) · Falta: ${brl(s.pendingTotal, hide)}`}
-          </p>
-          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted">
-            <div className="h-full rounded-full bg-primary transition-all duration-300" style={{ width: `${paidPct}%` }} />
-          </div>
-        </div>
-      </div>
-
-      {/* Cards de resumo */}
-      <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="vn-card vn-card-glow rounded-2xl p-4">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-300">
-            <h3 className="inline-flex items-center gap-1.5 font-medium">
-              <TrendingUp className="h-3.5 w-3.5 text-success" />
-              Salário / Renda do mês
-            </h3>
-            <Link to="/rendas" className="inline-flex items-center gap-0.5 text-primary hover:underline">
-              Ver rendas <ChevronRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-          <p className="tabular-nums mt-2 text-xl font-semibold text-success">{brl(s.income, hide)}</p>
-          <p className="mt-1 text-xs text-slate-400">Entradas registradas</p>
-        </div>
-
-        <div className="vn-card vn-card-glow rounded-2xl p-4">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-300">
-            <h3 className="inline-flex items-center gap-1.5 font-medium">
-              <Receipt className="h-3.5 w-3.5 text-warning" />
-              Despesas do mês
-            </h3>
-            <Link to="/contas" className="inline-flex items-center gap-0.5 text-primary hover:underline">
-              Ver contas <ChevronRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-          <p className="tabular-nums mt-2 text-xl font-semibold">{brl(s.expenses, hide)}</p>
-          <p className="tabular-nums mt-1 text-xs text-slate-400">
-            Pago: {brl(s.billsPaid + s.cardsPaid, hide)} · Pendente: {brl(s.pendingTotal, hide)}
-          </p>
-        </div>
-
-        <div className="vn-card vn-card-glow rounded-2xl p-4">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-300">
-            <h3 className="inline-flex items-center gap-1.5 font-medium">
-              <PiggyBank className="h-3.5 w-3.5 text-primary" />
-              Cofrinho
-            </h3>
-            <Link to="/investimentos" className="inline-flex items-center gap-0.5 text-primary hover:underline">
-              Ver cofrinho <ChevronRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-          <p className="tabular-nums mt-2 text-xl font-semibold">{brl(s.piggyTotal, hide)}</p>
-          <p className="mt-1 text-xs text-slate-400">
-            {data.investments.length === 1 ? "1 reserva guardada" : `${data.investments.length} reservas guardadas`}
-          </p>
-        </div>
-
-        <div className="vn-card vn-card-glow rounded-2xl p-4">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-300">
-            <h3 className="inline-flex items-center gap-1.5 font-medium">
-              <ArrowLeftRight className="h-3.5 w-3.5 text-slate-300" />
-              Transferências e desejos
-            </h3>
-            <Link to="/transferencias" className="inline-flex items-center gap-0.5 text-primary hover:underline">
-              Transferências <ChevronRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-          <p className="tabular-nums mt-2 text-xl font-semibold">{brl(s.transfersTotal, hide)}</p>
-          <p className="mt-1 inline-flex items-center gap-1 text-xs text-slate-400">
-            <Gift className="h-3 w-3 shrink-0" />
-            <span>
-              {s.transfersCount === 1 ? "1 transferência" : `${s.transfersCount} transferências`} ·{" "}
-              {activeWishes.length === 1 ? "1 desejo" : `${activeWishes.length} desejos`}
+            <span className={`ml-1.5 text-[11px] ${rateLive ? "text-success" : "text-slate-400"}`}>
+              {rateLive ? "ao vivo" : "estimada"}
             </span>
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <MonthBar />
+          <Btn onClick={() => f.open("bill")}>
+            <Plus className="h-4 w-4" />
+            Nova conta
+          </Btn>
+        </div>
       </div>
 
-      {/* Previsão + Cartões (com barra de limite/uso) */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <CardBox title="Previsão de fechamento do mês" sub={monthLabel(month)} className="vn-card-glow">
-          <div className="space-y-2 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-slate-300">Renda do mês</span>
-              <span className="tabular-nums font-medium text-success">{brl(s.income, hide)}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-300">− Contas do mês (pago {brl(s.billsPaid, hide)})</span>
-              <span className="tabular-nums">{brl(s.billsTotal, hide)}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-300">− Faturas de cartão (pago {brl(s.cardsPaid, hide)})</span>
-              <span className="tabular-nums">{brl(s.cards, hide)}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-300">− Transferências</span>
-              <span className="tabular-nums">{brl(s.transfersTotal, hide)}</span>
-            </div>
-          </div>
-        </CardBox>
+      <section className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Kpi
+          label="Rendas do mês"
+          value={brl(s.income, hide)}
+          hint={`${incomes.length} ${incomes.length === 1 ? "fonte ativa" : "fontes ativas"}`}
+          icon={<Wallet className="h-4 w-4" />}
+        />
+        <Kpi
+          label="Despesas do mês"
+          value={brl(s.expenses, hide)}
+          hint={`Contas ${brl(s.billsTotal, hide)} · Faturas ${brl(s.cards, hide)}`}
+          tone="warning"
+          icon={<Receipt className="h-4 w-4" />}
+        />
+        <Kpi
+          label="Deveria ter em conta agora"
+          value={brl(s.expectedInAccount, hide)}
+          hint={`Pago no mês: ${brl(s.paidOutTotal, hide)} · Falta: ${brl(s.pendingTotal, hide)}`}
+          tone={s.expectedInAccount >= 0 ? "ok" : "bad"}
+          icon={<Landmark className="h-4 w-4" />}
+        />
+        <Kpi
+          label="Saldo livre projetado"
+          value={brl(s.free, hide)}
+          hint={s.free >= 0 ? "Após contas, faturas e transferências" : "Orçamento estourado no mês"}
+          tone={s.free >= 0 ? "ok" : "bad"}
+          icon={<TrendingUp className="h-4 w-4" />}
+        />
+      </section>
 
-        <CardBox
-          title="Cartões"
-          sub={`Fatura de ${monthLabel(month)}`}
-          className="vn-card-glow"
-          action={<Link to="/cartoes" className="text-xs text-primary hover:underline">Ver cartões</Link>}
-        >
-          {creditCards.length === 0 && mealCards.length === 0 ? (
-            <Empty>Nenhum cartão cadastrado.</Empty>
-          ) : (
-            <div className="space-y-3">
-              {creditCards.map((c) => {
-                const nowInv = invoice(data, c.id, month);
-                const nextInv = invoice(data, c.id, addMonths(month, 1));
-                const paid = isInvoicePaid(c, month, data);
-                const used = usedLimit(data, c.id, month);
-                const pctUsed = c.limit > 0 ? Math.min(100, Math.round((used / c.limit) * 100)) : 0;
-                return (
-                  <div key={c.id} className="rounded-xl border border-border bg-background/40 p-3">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium">
-                        <CreditCard className="h-4 w-4 shrink-0 text-primary" />
-                        <span className="truncate">{c.name}</span>
-                      </span>
-                      <button
-                        type="button"
-                        title="Marca a fatura inteira do mês como paga (diferente de conferir uma compra individual)"
-                        onClick={() => actions.toggleInvoicePaid(c.id, month)}
-                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                          paid ? "bg-success/15 text-success" : "bg-muted text-slate-300 hover:text-foreground"
-                        }`}
-                      >
-                        {paid ? "Fatura paga" : "Marcar fatura como paga"}
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      <div>
-                        <span className="text-slate-400">Fatura atual</span>
-                        <p className={`tabular-nums font-medium ${paid ? "text-success" : "text-warning"}`}>{brl(nowInv, hide)}</p>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">Próxima fatura</span>
-                        <p className="tabular-nums font-medium">{brl(nextInv, hide)}</p>
-                      </div>
-                    </div>
-                    {c.limit > 0 && (
-                      <CardLimitBar
-                        usedLabel={brl(used, hide)}
-                        limitLabel={brl(c.limit, hide)}
-                        pct={pctUsed}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-
-              {mealCards.map((c) => {
-                const { available, spent } = mealAvailableInMonth(data, c, month);
-                return (
-                  <div key={c.id} className="rounded-xl border border-border bg-background/40 p-3">
-                    <div className="mb-1 flex items-center justify-between text-sm font-medium">
-                      <span>{c.name}</span>
-                      <span className="text-xs text-slate-400">Vale-refeição</span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      <div>
-                        <span className="text-slate-400">Disponível</span>
-                        <p className="tabular-nums font-medium text-success">{brl(available, hide)}</p>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">Gasto</span>
-                        <p className="tabular-nums font-medium text-warning">{brl(spent, hide)}</p>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </CardBox>
-      </div>
-
-      {/* Pendências do mês */}
-      <div className="mt-4">
-        <CardBox
-          title="Pendências do mês"
-          sub="Contas ainda não marcadas como pagas"
-          icon={<CalendarDays className="h-4 w-4" />}
-          className="vn-card-glow"
-          action={<Link to="/contas" className="text-xs text-primary hover:underline">Ver todas</Link>}
-        >
-          {upcomingBills.length === 0 ? (
-            <Empty>Todas as contas do mês estão pagas.</Empty>
-          ) : (
-            <ul className="divide-y divide-border">
-              {upcomingBills.map((b) => {
-                const val = billEffectiveAmount(b, month);
-                const disc = billDiscountInMonth(b, month);
-                const catColor = CATEGORY_COLORS[b.category] ?? "#94A3B8";
-                return (
-                  <li key={b.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm">
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="space-y-4 lg:col-span-7">
+          <CardBox
+            title="Rendas"
+            sub="Entradas do mês"
+            icon={<Wallet className="h-4 w-4" />}
+            action={
+              <button
+                type="button"
+                onClick={() => f.open("income")}
+                className="inline-flex min-h-9 items-center gap-1 text-[13px] text-primary hover:underline"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Adicionar
+              </button>
+            }
+          >
+            {incomes.length === 0 ? (
+              <Empty>Nenhuma renda lançada neste mês.</Empty>
+            ) : (
+              <ul className="divide-y divide-border">
+                {incomes.map((i) => (
+                  <li key={i.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
                     <div className="min-w-0">
-                      <p className="truncate font-medium">{b.desc}</p>
-                      <p className="inline-flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
-                        <span>Dia {b.due.slice(8, 10) || "10"}</span>
-                        <span>·</span>
-                        <span className="inline-flex items-center gap-1 text-slate-300">
-                          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: catColor }} />
-                          {b.category}
-                        </span>
-                        {disc > 0 && <span className="text-success">· desconto {brl(disc, hide)}</span>}
+                      <p className="truncate font-medium">{i.desc}</p>
+                      <p className="text-[12px] text-slate-400">
+                        {isRecurringIncome(i) ? "Recorrente (mensal)" : `Referente a ${monthLabel(i.month)}`}
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className="tabular-nums font-medium text-warning">{brl(val, hide)}</span>
-                      <Btn variant="ghost" onClick={() => actions.toggleBillPaid(b.id, month)}>Pagar</Btn>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </CardBox>
-      </div>
-
-      {/* Transferências do mês */}
-      <div className="mt-4">
-        <CardBox
-          title="Transferências do mês"
-          sub={
-            activeTransfers.length > 0
-              ? `Pendente: ${brl(s.transfersPending, hide)} · Enviado: ${brl(s.transfersDone, hide)}`
-              : "Repasses mensais e parcelas"
-          }
-          icon={<ArrowLeftRight className="h-4 w-4" />}
-          className="vn-card-glow"
-          action={<Link to="/transferencias" className="text-xs text-primary hover:underline">Ver todas</Link>}
-        >
-          {activeTransfers.length === 0 ? (
-            <Empty>Nenhuma transferência neste mês.</Empty>
-          ) : (
-            <ul className="divide-y divide-border">
-              {activeTransfers.map((t) => {
-                const done = isTransferDone(t, month);
-                const recurring = isRecurringTransfer(t);
-                const instNum = transferInstallmentNum(t, month);
-                const count = t.installments && t.installments > 1 ? t.installments : 1;
-                const endMonth = transferEndMonth(t);
-                const discount = transferDiscountInMonth(t, month);
-                const effective = transferEffectiveAmount(t, month);
-                const remaining = transferRemainingAmount(t, month);
-                const catName = t.category || "Transferências";
-                const catColor = CATEGORY_COLORS[catName] ?? "#94A3B8";
-                const titleText = t.desc && t.desc.trim() && t.desc !== t.person ? `${t.desc} · ${t.person}` : t.person;
-
-                return (
-                  <li
-                    key={t.id}
-                    className={`flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm ${done ? "opacity-80" : ""}`}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate font-medium text-foreground">{titleText}</p>
-                        {recurring && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-xs text-slate-300">
-                            <Repeat className="h-3 w-3" />mensal
-                          </span>
-                        )}
-                        {!recurring && count > 1 && (
-                          <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-slate-300">
-                            {instNum}/{count}
-                            {endMonth ? ` · acaba em ${shortMonthLabel(endMonth)}` : ""}
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-0.5 inline-flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
-                        <span>Para: <strong className="font-medium text-slate-200">{t.person}</strong></span>
-                        <span>·</span>
-                        <span className="inline-flex items-center gap-1 text-slate-300">
-                          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: catColor }} />
-                          {catName}
-                        </span>
-                        {!recurring && count > 1 && (
-                          <span>· restante <strong className="tabular-nums text-slate-200">{brl(remaining, hide)}</strong></span>
-                        )}
-                      </p>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <span className="tabular-nums mr-1 font-medium">{brl(effective, hide)}</span>
-                      <button
-                        type="button"
-                        onClick={() => actions.toggleTransferDone(t.id, month)}
-                        className={`min-h-9 rounded-full px-2.5 py-1 text-xs font-medium ${
-                          done ? "bg-success/15 text-success" : "bg-warning/15 text-warning"
-                        }`}
-                      >
-                        {done ? (
-                          <span className="inline-flex items-center gap-1">
-                            <Check className="h-3 w-3" />Enviada
-                          </span>
-                        ) : (
-                          "Pendente"
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Aplicar desconto no mês"
-                        title="Aplicar desconto no mês"
-                        onClick={() => setDiscountTransfer(t)}
-                        className={`grid h-9 w-9 place-items-center rounded hover:bg-accent ${discount > 0 ? "text-success" : "text-slate-300"}`}
-                      >
-                        <Percent className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Editar transferência"
-                        title="Editar transferência"
-                        onClick={() => setEditingTransfer(t)}
-                        className="grid h-9 w-9 place-items-center rounded text-slate-300 hover:bg-accent"
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Excluir transferência"
-                        title="Excluir transferência"
-                        onClick={() => actions.remove("transfers", t.id)}
-                        className="grid h-9 w-9 place-items-center rounded text-slate-300 hover:text-destructive"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </CardBox>
-      </div>
-
-      {/* Gráficos por último */}
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <CardBox title="Gastos por categoria" sub={`Distribuição em ${monthLabel(month)}`} className="vn-card-glow">
-          {categoryChartData.length === 0 ? (
-            <Empty>Nenhum gasto categorizado neste mês.</Empty>
-          ) : (
-            <div className="grid items-center gap-4 sm:grid-cols-2">
-              <div className="relative h-56 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={categoryChartData}
-                      dataKey="value"
-                      nameKey="name"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={52}
-                      outerRadius={80}
-                      paddingAngle={2}
-                      stroke="#090d16"
-                      strokeWidth={1.5}
-                    >
-                      {categoryChartData.map((entry) => (
-                        <Cell key={entry.name} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      wrapperStyle={{ outline: "none", zIndex: 30 }}
-                      contentStyle={TOOLTIP_STYLE}
-                      itemStyle={{ color: "#f8fafc" }}
-                      labelStyle={{ color: "#cbd5e1", fontWeight: 600 }}
-                      formatter={(val: unknown, name: unknown) => [brl(toBrl(Number(val) || 0), hide), String(name ?? "")]}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <span className="text-[11px] text-slate-400">Total</span>
-                  <span className="tabular-nums text-xs font-semibold text-foreground">{brl(totalCategoriesBrl, hide)}</span>
-                </div>
-              </div>
-
-              <ul className="space-y-2 text-xs">
-                {categoryChartData.map((item) => (
-                  <li key={item.name} className="flex items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
-                      <span className="truncate text-slate-200">{item.name}</span>
-                      <span className="text-slate-400">({item.pct}%)</span>
-                    </span>
-                    <span className="tabular-nums shrink-0 font-medium">{brl(item.amountBrl, hide)}</span>
+                    <span className="tabular-nums font-semibold text-success">+{brl(i.amount, hide)}</span>
                   </li>
                 ))}
               </ul>
-            </div>
-          )}
-        </CardBox>
+            )}
+          </CardBox>
 
-        <CardBox title="Recebido vs. Gastos por mês" sub="Histórico e projeção (meses futuros em destaque)" className="vn-card-glow">
-          <div className="h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={monthlyHistoryData} margin={{ top: 10, right: 12, left: 4, bottom: 4 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.14)" vertical={false} />
-                <XAxis dataKey="label" tick={{ fill: "#cbd5e1", fontSize: 11 }} axisLine={false} tickLine={false} />
-                <YAxis
-                  width={76}
-                  tick={{ fill: "#cbd5e1", fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={(v: number) => formatCompactAxis(v, sym)}
-                />
-                <Tooltip
-                  cursor={{ fill: "rgba(148,163,184,0.08)" }}
-                  wrapperStyle={{ outline: "none", zIndex: 30 }}
-                  contentStyle={TOOLTIP_STYLE}
-                  itemStyle={{ color: "#f8fafc" }}
-                  labelStyle={{ color: "#cbd5e1", fontWeight: 600 }}
-                  formatter={(val: unknown, name: unknown) => [
-                    brl(toBrl(Number(val) || 0), hide),
-                    name === "income" ? "Recebido" : "Gastos",
-                  ]}
-                />
-                <Bar dataKey="income" name="income" radius={[6, 6, 0, 0]} maxBarSize={24}>
-                  {monthlyHistoryData.map((entry) => (
-                    <Cell
-                      key={`${entry.monthKey}-in`}
-                      fill="#22C55E"
-                      fillOpacity={entry.isProjection ? 0.45 : 0.95}
-                      stroke={entry.isProjection ? "#22C55E" : "none"}
-                      strokeDasharray={entry.isProjection ? "3 3" : undefined}
-                    />
-                  ))}
-                </Bar>
-                <Bar dataKey="spent" name="spent" radius={[6, 6, 0, 0]} maxBarSize={24}>
-                  {monthlyHistoryData.map((entry) => (
-                    <Cell
-                      key={`${entry.monthKey}-out`}
-                      fill="#F59E0B"
-                      fillOpacity={entry.isProjection ? 0.45 : 0.95}
-                      stroke={entry.isProjection ? "#F59E0B" : "none"}
-                      strokeDasharray={entry.isProjection ? "3 3" : undefined}
-                    />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs text-slate-300">
-            <span>Recebido: <strong className="tabular-nums text-success">{brl(s.income, hide)}</strong></span>
-            <span>Gastos: <strong className="tabular-nums text-warning">{brl(totalOutMonth, hide)}</strong></span>
-          </div>
-        </CardBox>
-      </div>
+          <CardBox
+            title="Contas e assinaturas"
+            sub={`${bills.filter((b) => isBillPaid(b, month)).length} de ${bills.length} pagas`}
+            icon={<Receipt className="h-4 w-4" />}
+            action={
+              <Link to="/contas" className="text-[13px] text-primary hover:underline">
+                Ver todas
+              </Link>
+            }
+          >
+            {bills.length === 0 ? (
+              <Empty>Nenhuma conta neste mês.</Empty>
+            ) : (
+              <ul className="divide-y divide-border">
+                {bills.map((b) => {
+                  const paid = isBillPaid(b, month);
+                  const discount = billDiscountInMonth(b, month);
+                  const effective = billEffectiveAmount(b, month);
+                  const remaining = billRemainingAmount(b, month);
+                  const num = billInstallmentNum(b, month);
+                  const endM = billEndMonth(b);
+                  const recurring = isRecurringBill(b);
+                  return (
+                    <li
+                      key={b.id}
+                      className={`flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm ${paid ? "opacity-65" : ""}`}
+                    >
+                      <div className="min-w-0">
+                        <p className={`truncate font-medium ${paid ? "line-through" : ""}`}>{b.desc}</p>
+                        <p className="text-[12px] text-slate-400">
+                          {b.category} · vence dia {b.due.slice(8, 10) || "—"}
+                          {recurring
+                            ? ` · Mensal (${num}ª)`
+                            : b.installments && b.installments > 1
+                              ? ` · Parcela ${num}/${b.installments} (até ${endM ? shortMonthLabel(endM) : "—"})`
+                              : ""}
+                          {discount > 0 && ` · Abatimento ${brl(discount, hide)}`}
+                          {!recurring && b.installments && b.installments > 1 && ` · Falta ${brl(remaining, hide)}`}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="text-right">
+                          {discount > 0 && (
+                            <span className="block text-[11px] text-slate-400 line-through">
+                              {brl(b.amount, hide)}
+                            </span>
+                          )}
+                          <span className="tabular-nums font-medium">{brl(effective, hide)}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openBillDiscount(b)}
+                          className="min-h-9 rounded-lg border border-border px-2.5 py-1 text-[12px] text-slate-200 hover:bg-accent"
+                        >
+                          {discount > 0 ? "Abatido" : "Abater"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => actions.toggleBillPaid(b.id, month)}
+                          aria-label={paid ? `Desmarcar ${b.desc}` : `Marcar ${b.desc} como paga`}
+                          className={`grid h-9 w-9 place-items-center rounded-lg border ${
+                            paid ? "border-success/40 bg-success/15 text-success" : "border-border text-slate-300 hover:bg-accent"
+                          }`}
+                        >
+                          <Check className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </CardBox>
 
-      {/* Modais de transferência */}
-      <Modal open={!!editingTransfer} onClose={() => setEditingTransfer(null)} title="Editar transferência">
-        {editingTransfer && (
-          <form onSubmit={saveTransferEdit}>
-            <Field label="Pessoa">
-              <input name="person" defaultValue={editingTransfer.person} className="vn-input" required />
-            </Field>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field label="Descrição">
-                <input name="desc" defaultValue={editingTransfer.desc ?? editingTransfer.person} className="vn-input" />
-              </Field>
-              <Field label="Categoria">
-                <select name="category" defaultValue={editingTransfer.category || "Outros"} className="vn-input">
-                  {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </Field>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label={`Valor (${sym})`}>
-                <input
-                  name="amount"
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  defaultValue={fromBrlInput(editingTransfer.amount)}
-                  className="vn-input"
-                  required
-                />
-              </Field>
-              <Field label="Parcelas">
-                <input name="installments" type="number" min={1} max={120} defaultValue={editingTransfer.installments || 1} className="vn-input" />
-              </Field>
-            </div>
-            <Field label="Vencimento">
-              <input name="date" type="date" defaultValue={editingTransfer.date} className="vn-input" required />
-            </Field>
-            <label className="mb-4 flex items-center gap-2 text-sm">
-              <input type="checkbox" name="recurring" defaultChecked={Boolean(editingTransfer.recurring)} className="accent-primary" />
-              Repetir todo mês (mensal)
+          <CardBox
+            title="Transferências e pessoas"
+            sub={
+              s.transfersCount === 0
+                ? "Nenhuma transferência neste mês"
+                : `${s.transfersDone} de ${s.transfersCount} enviadas · Falta ${brl(s.transfersPending, hide)}`
+            }
+            icon={<ArrowLeftRight className="h-4 w-4" />}
+            action={
+              <button
+                type="button"
+                onClick={() => f.open("transfer")}
+                className="inline-flex min-h-9 items-center gap-1 text-[13px] text-primary hover:underline"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Registrar
+              </button>
+            }
+          >
+            {transfers.length === 0 ? (
+              <Empty>Sem transferências neste mês.</Empty>
+            ) : (
+              <ul className="divide-y divide-border">
+                {transfers.map((t) => {
+                  const done = isTransferDone(t, month);
+                  const discount = transferDiscountInMonth(t, month);
+                  const effective = transferEffectiveAmount(t, month);
+                  const remaining = transferRemainingAmount(t, month);
+                  const num = transferInstallmentNum(t, month);
+                  const endM = transferEndMonth(t);
+                  const recurring = isRecurringTransfer(t);
+                  return (
+                    <li
+                      key={t.id}
+                      className={`flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm ${done ? "opacity-65" : ""}`}
+                    >
+                      <div className="min-w-0">
+                        <p className={`truncate font-medium ${done ? "line-through" : ""}`}>{t.person}</p>
+                        <p className="text-[12px] text-slate-400">
+                          {t.desc || "Transferência"} · {t.category || "Outros"} · dia {t.date.slice(8, 10) || "—"}
+                          {recurring
+                            ? ` · Mensal (${num}ª)`
+                            : t.installments && t.installments > 1
+                              ? ` · Parcela ${num}/${t.installments} (até ${endM ? shortMonthLabel(endM) : "—"})`
+                              : ""}
+                          {discount > 0 && ` · Abatimento ${brl(discount, hide)}`}
+                          {!recurring && t.installments && t.installments > 1 && ` · Falta ${brl(remaining, hide)}`}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="text-right">
+                          {discount > 0 && (
+                            <span className="block text-[11px] text-slate-400 line-through">
+                              {brl(t.amount, hide)}
+                            </span>
+                          )}
+                          <span className="tabular-nums font-medium">{brl(effective, hide)}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openTransferDiscount(t)}
+                          className="min-h-9 rounded-lg border border-border px-2.5 py-1 text-[12px] text-slate-200 hover:bg-accent"
+                        >
+                          {discount > 0 ? "Abatido" : "Abater"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => actions.toggleTransferDone(t.id, month)}
+                          aria-label={done ? `Desmarcar transferência para ${t.person}` : `Marcar transferência para ${t.person} como enviada`}
+                          className={`grid h-9 w-9 place-items-center rounded-lg border ${
+                            done ? "border-success/40 bg-success/15 text-success" : "border-border text-slate-300 hover:bg-accent"
+                          }`}
+                        >
+                          <Check className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </CardBox>
+        </div>
+
+        <div className="space-y-4 lg:col-span-5">
+          <CardBox
+            title="Cartões e benefícios"
+            sub={
+              totalLimit > 0
+                ? `Crédito usado: ${brl(totalUsed, hide)} de ${brl(totalLimit, hide)}`
+                : "Crédito e benefícios separados"
+            }
+            icon={<CreditCard className="h-4 w-4" />}
+            action={
+              <Link to="/cartoes" className="text-[13px] text-primary hover:underline">
+                Gerenciar
+              </Link>
+            }
+          >
+            {creditCards.length === 0 && mealCards.length === 0 ? (
+              <Empty>Nenhum cartão cadastrado.</Empty>
+            ) : (
+              <div className="space-y-4">
+                {creditCards.length > 0 && (
+                  <>
+                    <CardLimitBar
+                      usedLabel={brl(totalUsed, hide)}
+                      limitLabel={brl(totalLimit, hide)}
+                      pct={limitPct}
+                    />
+                    <div className="space-y-2.5">
+                      {creditCards.map((c) => {
+                        const inv = invoice(data, c.id, month);
+                        const pending = invoicePending(data, c.id, month);
+                        const invRefund = Number(c.invoiceRefundsByMonth?.[month] ?? 0);
+                        const paid = isInvoicePaid(c, month, data);
+                        const cardPurchases = data.purchases.filter(
+                          (p) => p.cardId === c.id && (p.recurring || purchaseGrossInMonth(p, month) > 0),
+                        );
+
+                        return (
+                          <div key={c.id} className="rounded-xl border border-border/80 bg-muted/40 p-3">
+                            <div className="flex items-center justify-between gap-2 text-sm font-medium">
+                              <span className="truncate">{c.name}</span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openInvoiceRefund(c)}
+                                  className="min-h-8 rounded-md border border-border px-2 py-0.5 text-[11px] text-slate-200 hover:bg-accent"
+                                >
+                                  {invRefund > 0 ? `Estorno ${brl(invRefund, hide)}` : "Estorno fatura"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => actions.toggleInvoicePaid(c.id, month)}
+                                  className={`min-h-8 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                                    paid ? "bg-success/15 text-success" : "bg-muted text-slate-300 hover:bg-accent"
+                                  }`}
+                                >
+                                  {paid ? "Paga" : "Marcar paga"}
+                                </button>
+                                <span className={`tabular-nums shrink-0 ${paid ? "text-success" : "text-warning"}`}>
+                                  {brl(inv, hide)}
+                                </span>
+                              </div>
+                            </div>
+                            <p className="mt-0.5 text-[12px] text-slate-400">
+                              Fechamento dia {c.closingDay ?? 28} · Vence dia {c.dueDay}
+                              {!paid && pending > 0 && ` · Falta ${brl(pending, hide)}`}
+                            </p>
+                            {cardPurchases.length > 0 && (
+                              <ul className="mt-2.5 space-y-1.5 border-t border-border/60 pt-2">
+                                {cardPurchases.map((p) => {
+                                  const checked = isPurchasePaid(p, month);
+                                  const grossPart = p.recurring ? p.amount : purchaseGrossInMonth(p, month);
+                                  const pRefund = purchaseRefundInMonth(p, month);
+                                  const partAmount = Math.max(0, Math.round((grossPart - pRefund) * 100) / 100);
+                                  const instNum = p.recurring ? 0 : monthDiff(purchaseBaseInvoiceMonth(p), month) + 1;
+                                  return (
+                                    <li key={p.id} className="flex items-center justify-between gap-2 text-[12.5px]">
+                                      <button
+                                        type="button"
+                                        onClick={() => actions.togglePurchasePaid(p.id, month)}
+                                        className="flex min-w-0 items-center gap-2 text-left hover:text-foreground"
+                                      >
+                                        <span
+                                          className={`grid h-5 w-5 shrink-0 place-items-center rounded border ${
+                                            checked
+                                              ? "border-success bg-success/20 text-success"
+                                              : "border-border text-transparent"
+                                          }`}
+                                        >
+                                          <Check className="h-3 w-3" />
+                                        </span>
+                                        <span className={`truncate ${checked ? "text-slate-400 line-through" : "text-slate-200"}`}>
+                                          {p.desc}
+                                          {p.recurring
+                                            ? " (mensal)"
+                                            : p.installments > 1
+                                              ? ` (${instNum}/${p.installments})`
+                                              : ""}
+                                          {pRefund > 0 ? ` · estorno ${brl(pRefund, hide)}` : ""}
+                                        </span>
+                                      </button>
+                                      <div className="flex shrink-0 items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => openPurchaseRefund(p)}
+                                          className="rounded border border-border px-1.5 py-0.5 text-[10.5px] text-slate-300 hover:bg-accent"
+                                        >
+                                          {pRefund > 0 ? "Estornado" : "Estornar"}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setMoveModal({ purchase: p, partAmount })}
+                                          className="rounded border border-border px-1.5 py-0.5 text-[10.5px] text-primary hover:bg-accent"
+                                        >
+                                          Abater conta
+                                        </button>
+                                        <span className="tabular-nums text-slate-200">
+                                          {brl(partAmount, hide)}
+                                        </span>
+                                      </div>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+
+                {mealCards.length > 0 && (
+                  <div className="space-y-2.5 border-t border-border/70 pt-3">
+                    <p className="text-[12px] font-medium text-emerald-300">Benefícios recarregáveis (sem fatura)</p>
+                    {mealCards.map((c) => {
+                      const { available, spent, budget } = mealAvailableInMonth(data, c, month);
+                      const pctMeal = budget > 0 ? Math.min(100, Math.round((spent / budget) * 100)) : 0;
+                      const over90 = budget > 0 && spent / budget > 0.9;
+                      return (
+                        <div key={c.id} className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3">
+                          <div className="mb-1 flex items-center justify-between gap-2 text-sm font-medium">
+                            <span className="truncate">{c.name}</span>
+                            <span className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs text-emerald-300">
+                              Benefício (sem fatura)
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-200">
+                            Benefício: saldo <strong className="tabular-nums text-success">{brl(available, hide)}</strong>, gasto no mês{" "}
+                            <strong className="tabular-nums text-warning">{brl(spent, hide)}</strong>
+                          </p>
+                          <div className="mt-2">
+                            <CardLimitBar usedLabel={brl(spent, hide)} limitLabel={brl(budget, hide)} pct={pctMeal} />
+                            {over90 && (
+                              <p className="mt-1 text-[11px] font-medium text-destructive">
+                                Alerta: acima de 90% da recarga + saldo.
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </CardBox>
+
+          <CardBox title="Gastos por categoria" sub="Distribuição no mês" icon={<Sparkles className="h-4 w-4" />}>
+            {byCat.length === 0 ? (
+              <Empty>Sem gastos registrados neste mês.</Empty>
+            ) : (
+              <div className="space-y-3">
+                {byCat.map((x) => (
+                  <div key={x.cat}>
+                    <div className="mb-1 flex justify-between text-[13px]">
+                      <span className="text-slate-200">{x.cat}</span>
+                      <span className="tabular-nums text-slate-300">{brl(x.total, hide)}</span>
+                    </div>
+                    <Progress pct={(x.total / maxCat) * 100} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardBox>
+        </div>
+      </section>
+
+      <Modal
+        open={!!discountModal}
+        onClose={() => setDiscountModal(null)}
+        title={discountModal ? `Abater em ${discountModal.desc}` : "Abater valor"}
+      >
+        {discountModal && (
+          <form onSubmit={submitDiscount}>
+            <p className="mb-3 text-[13px] text-slate-300">
+              Valor original: <strong className="text-foreground">{brl(discountModal.baseAmount, hide)}</strong>.
+              Informe o valor abatido/descontado neste mês (0 remove o abatimento).
+            </p>
+            <label className="mb-4 block">
+              <span className="mb-1 block text-[12px] text-slate-300">Valor abatido ({sym})</span>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                max={fromBrl(discountModal.baseAmount)}
+                value={discountInput}
+                onChange={(e) => setDiscountInput(e.target.value)}
+                className="vn-input tabular-nums"
+                required
+              />
             </label>
             <div className="flex gap-2">
-              <Btn type="button" variant="ghost" onClick={() => setEditingTransfer(null)} className="flex-1">Cancelar</Btn>
-              <Btn type="submit" className="flex-1">Salvar alterações</Btn>
+              <Btn type="button" variant="ghost" onClick={() => setDiscountModal(null)} className="flex-1">
+                Cancelar
+              </Btn>
+              <Btn type="submit" className="flex-1">
+                Salvar abatimento
+              </Btn>
             </div>
           </form>
         )}
       </Modal>
 
       <Modal
-        open={!!discountTransfer}
-        onClose={() => setDiscountTransfer(null)}
-        title={discountTransfer ? `Desconto — ${discountTransfer.desc || discountTransfer.person}` : "Desconto"}
+        open={!!refundModal}
+        onClose={() => setRefundModal(null)}
+        title={refundModal ? `Estorno — ${refundModal.desc}` : "Estorno"}
       >
-        {discountTransfer && (
-          <form onSubmit={saveTransferDiscount}>
-            <Field label={`Desconto no mês (${sym})`}>
+        {refundModal && (
+          <form onSubmit={submitRefund}>
+            <p className="mb-3 text-[13px] text-slate-300">
+              Valor base no mês: <strong className="text-foreground">{brl(refundModal.baseAmount, hide)}</strong>.
+              Informe o valor estornado (0 remove o estorno).
+            </p>
+            <label className="mb-4 block">
+              <span className="mb-1 block text-[12px] text-slate-300">Valor estornado ({sym})</span>
               <input
-                name="discount"
                 type="number"
                 step="0.01"
                 min="0"
-                max={fromBrlInput(discountTransfer.amount)}
-                defaultValue={fromBrlInput(transferDiscountInMonth(discountTransfer, month))}
-                className="vn-input"
+                value={refundInput}
+                onChange={(e) => setRefundInput(e.target.value)}
+                className="vn-input tabular-nums"
                 required
               />
-            </Field>
+            </label>
             <div className="flex gap-2">
-              <Btn type="button" variant="ghost" onClick={() => setDiscountTransfer(null)} className="flex-1">Cancelar</Btn>
-              <Btn type="submit" className="flex-1">Aplicar desconto</Btn>
+              <Btn type="button" variant="ghost" onClick={() => setRefundModal(null)} className="flex-1">
+                Cancelar
+              </Btn>
+              <Btn type="submit" className="flex-1">
+                Salvar estorno
+              </Btn>
             </div>
           </form>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!moveModal}
+        onClose={() => setMoveModal(null)}
+        title="Abater parcela na conta corrente"
+      >
+        {moveModal && (
+          <div className="space-y-4">
+            <p className="text-[13.5px] text-slate-200">
+              Lançar <strong>{brl(moveModal.partAmount, hide)}</strong> de <strong>{moveModal.purchase.desc}</strong> como
+              conta paga hoje e {moveModal.purchase.recurring ? "manter a assinatura mensal" : "reduzir 1 parcela do cartão"}?
+            </p>
+            <div className="flex gap-2">
+              <Btn type="button" variant="ghost" onClick={() => setMoveModal(null)} className="flex-1">
+                Cancelar
+              </Btn>
+              <Btn
+                type="button"
+                onClick={() => {
+                  actions.moveToPaidBill(moveModal.purchase, month);
+                  setMoveModal(null);
+                }}
+                className="flex-1"
+              >
+                Confirmar abatimento
+              </Btn>
+            </div>
+          </div>
         )}
       </Modal>
 

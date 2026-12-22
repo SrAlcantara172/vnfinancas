@@ -48,6 +48,7 @@ export type Card = {
   name: string;
   limit: number;
   benefitLimit?: number | undefined;
+  rechargeDay?: number | undefined;
   dueDay: number;
   closingDay?: number | undefined;
   cycleConfigured?: boolean | undefined;
@@ -148,6 +149,7 @@ const COL: Record<string, string> = {
   desc: "description",
   limit: "credit_limit",
   benefitLimit: "benefit_limit",
+  rechargeDay: "recharge_day",
   dueDay: "due_day",
   closingDay: "closing_day",
   cycleConfigured: "cycle_configured",
@@ -234,6 +236,7 @@ const fromCard = (r: Row): Card => {
         : {},
   };
   if (r["benefit_limit"] != null) card.benefitLimit = Number(r["benefit_limit"]);
+  if (r["recharge_day"] != null) card.rechargeDay = Number(r["recharge_day"]);
   if (r["invoice_month"] != null) card.invoiceMonth = String(r["invoice_month"]);
   if (r["last4"] != null) card.last4 = String(r["last4"]);
   if (r["meal_adjustments_by_month"] && typeof r["meal_adjustments_by_month"] === "object") {
@@ -485,6 +488,84 @@ export const actions = {
     set({ data: next });
     persist(() => supabase.from(k).delete().eq("id", id));
   },
+  saveCardEditable(
+    cardId: string,
+    patch: {
+      name: string;
+      kind: CardKind;
+      limit: number;
+      benefitLimit: number;
+      rechargeDay?: number | undefined;
+      closingDay?: number | undefined;
+      dueDay?: number | undefined;
+      last4?: string | undefined;
+    },
+    options?: { recalculateExisting?: boolean; preserveCurrentBenefitBalance?: number | undefined },
+  ) {
+    const currentCard = state.data.cards.find((c) => c.id === cardId);
+    if (!currentCard) return;
+
+    const nextMealAdj = { ...(currentCard.mealAdjustmentsByMonth ?? {}) };
+    if (patch.kind === "meal" && typeof options?.preserveCurrentBenefitBalance === "number") {
+      const targetAvail = options.preserveCurrentBenefitBalance;
+      const tempCard: Card = {
+        ...currentCard,
+        kind: "meal",
+        benefitLimit: patch.benefitLimit,
+        limit: patch.benefitLimit,
+      };
+      const base = mealAvailableInMonth(state.data, tempCard, state.month, false);
+      const diff = Math.round((targetAvail - base.available) * 100) / 100;
+      if (Math.abs(diff) >= 0.005) nextMealAdj[state.month] = diff;
+      else delete nextMealAdj[state.month];
+    }
+
+    const cardPatch: Partial<Card> = {
+      name: patch.name,
+      kind: patch.kind,
+      limit: patch.kind === "meal" ? patch.benefitLimit : patch.limit,
+      benefitLimit: patch.benefitLimit,
+      mealAdjustmentsByMonth: nextMealAdj,
+      ...(patch.rechargeDay !== undefined ? { rechargeDay: patch.rechargeDay } : {}),
+      ...(patch.kind === "credit"
+        ? {
+            closingDay: patch.closingDay ?? currentCard.closingDay ?? 28,
+            dueDay: patch.dueDay ?? currentCard.dueDay ?? 10,
+            cycleConfigured: true,
+          }
+        : {}),
+      ...(patch.last4 !== undefined ? { last4: patch.last4 } : {}),
+    };
+
+    const updatedCards = state.data.cards.map((c) => (c.id === cardId ? { ...c, ...cardPatch } : c));
+    const updatedCard = updatedCards.find((c) => c.id === cardId);
+
+    const updatedPurchases =
+      patch.kind === "credit" && updatedCard && options?.recalculateExisting
+        ? state.data.purchases.map((p) => {
+            if (p.cardId !== cardId) return p;
+            const baseDate = p.purchaseDate ?? `${p.month}-01`;
+            const preview = computePurchaseCyclePreview(updatedCard, baseDate, p.month);
+            return { ...p, cycleMonth: preview.invoiceMonth };
+          })
+        : state.data.purchases;
+
+    set({ data: { ...state.data, cards: updatedCards, purchases: updatedPurchases } });
+
+    const run = async () => {
+      const cardRes = await supabase.from("cards").update(toDb(cardPatch)).eq("id", cardId);
+      if (cardRes.error) return { error: cardRes.error };
+      if (patch.kind === "credit" && options?.recalculateExisting) {
+        const targets = updatedPurchases.filter((p) => p.cardId === cardId);
+        for (const p of targets) {
+          const pRes = await supabase.from("purchases").update(toDb({ cycleMonth: p.cycleMonth })).eq("id", p.id);
+          if (pRes.error) return { error: pRes.error };
+        }
+      }
+      return { error: null };
+    };
+    persist(run);
+  },
   updateCardCycle(cardId: string, patch: Partial<Card>, options?: { recalculateExisting?: boolean }) {
     const nextPatch: Partial<Card> = { ...patch, cycleConfigured: true };
     const updatedCards = state.data.cards.map((c) => (c.id === cardId ? { ...c, ...nextPatch } : c));
@@ -525,13 +606,14 @@ export const actions = {
       installments: number;
       purchaseDate: string;
       category: string;
-      installmentAmountOverride?: number;
-      preservePaid?: boolean;
+      installmentAmountOverride?: number | undefined;
+      preservePaid?: boolean | undefined;
     },
   ) {
     const card = state.data.cards.find((c) => c.id === next.cardId);
-    const preview = card ? computePurchaseCyclePreview(card, next.purchaseDate, next.purchaseDate.slice(0, 7)) : null;
-    const cycleMonth = preview?.invoiceMonth ?? next.purchaseDate.slice(0, 7);
+    const isMeal = card?.kind === "meal";
+    const preview = !isMeal && card ? computePurchaseCyclePreview(card, next.purchaseDate, next.purchaseDate.slice(0, 7)) : null;
+    const cycleMonth = isMeal ? next.purchaseDate.slice(0, 7) : (preview?.invoiceMonth ?? next.purchaseDate.slice(0, 7));
 
     let updatedRecord: Purchase | null = null;
     const updatedPurchases = state.data.purchases.map((p) => {
@@ -546,7 +628,7 @@ export const actions = {
         cardId: next.cardId,
         desc: next.desc,
         amount: next.amount,
-        installments: next.installments,
+        installments: isMeal ? 1 : next.installments,
         purchaseDate: next.purchaseDate,
         month: cycleMonth,
         cycleMonth,
@@ -980,13 +1062,17 @@ export function mealSpentInMonth(d: Data, cardId: string, month: string) {
     .filter((p) => p.cardId === cardId && purchaseBaseInvoiceMonth(p) === month && !p.refunded && !isInstallmentRefunded(p, month))
     .reduce((s, p) => s + Math.max(0, Math.round((p.amount - purchaseRefundInMonth(p, month)) * 100) / 100), 0);
 }
+export function mealRechargeInMonth(card: Card): number {
+  if (typeof card.benefitLimit === "number" && card.benefitLimit > 0) return card.benefitLimit;
+  return Math.max(0, Number(card.limit || 0));
+}
 export function mealAvailableInMonth(
   d: Data,
   card: Card,
   month: string,
   includeAdjustment = true,
-): { available: number; carryover: number; spent: number; budget: number } {
-  const baseRecharge = card.benefitLimit && card.benefitLimit > 0 ? card.benefitLimit : card.limit;
+): { available: number; carryover: number; spent: number; budget: number; recharge: number } {
+  const recharge = mealRechargeInMonth(card);
   const monthsToWalk = Array.from(new Set(
     d.purchases
       .filter((p) => p.cardId === card.id && purchaseBaseInvoiceMonth(p) < month)
@@ -999,21 +1085,22 @@ export function mealAvailableInMonth(
     while (cursor < month) {
       const spentPrev = mealSpentInMonth(d, card.id, cursor);
       const adjPrev = Number(card.mealAdjustmentsByMonth?.[cursor] ?? 0);
-      const availPrev = baseRecharge + carryover - spentPrev + (Number.isFinite(adjPrev) ? adjPrev : 0);
+      const availPrev = recharge + carryover - spentPrev + (Number.isFinite(adjPrev) ? adjPrev : 0);
       carryover = Math.max(0, Math.round(availPrev * 100) / 100);
       cursor = addMonths(cursor, 1);
     }
   }
 
   const spent = mealSpentInMonth(d, card.id, month);
-  const budget = Math.round((baseRecharge + carryover) * 100) / 100;
+  const budget = Math.round((recharge + carryover) * 100) / 100;
   const rawAvailable = Math.round((budget - spent) * 100) / 100;
   const monthAdj = includeAdjustment ? Number(card.mealAdjustmentsByMonth?.[month] ?? 0) : 0;
   const available = Math.round((rawAvailable + (Number.isFinite(monthAdj) ? monthAdj : 0)) * 100) / 100;
-  return { available, carryover, spent, budget };
+  return { available, carryover, spent, budget, recharge };
 }
 export function usedLimit(d: Data, cardId: string, month: string) {
   const card = d.cards.find((c) => c.id === cardId);
+  if (!card || card.kind === "meal") return 0;
   const grossUsed = d.purchases.filter((p) => p.cardId === cardId).reduce((s, p) => {
     if (p.refunded) return s;
     if (p.recurring) {
@@ -1034,7 +1121,7 @@ export function usedLimit(d: Data, cardId: string, month: string) {
     return s + Math.min(t, purchaseRemainingLimitBrl(p, p.amount));
   }, 0);
 
-  const invoiceRefund = card ? cardInvoiceRefundInMonth(card, month) : 0;
+  const invoiceRefund = cardInvoiceRefundInMonth(card, month);
   return Math.max(0, Math.round((grossUsed - invoiceRefund) * 100) / 100);
 }
 export function summary(d: Data, month: string) {

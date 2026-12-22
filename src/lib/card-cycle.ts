@@ -81,13 +81,6 @@ export function hasCycleConfigured(card: CardCycleConfig): boolean {
   return typeof card.closingDay === "number" && typeof card.dueDay === "number";
 }
 
-/**
- * Regra:
- * - Compra até o dia de fechamento (clampado ao mês da compra) fecha naquele mês.
- * - Compra depois do fechamento fecha no mês seguinte.
- * - Vencimento = primeira ocorrência do dueDay depois do fechamento:
- *   se dueDay <= closingDay, vence no mês seguinte ao fechamento; caso contrário, no mesmo mês.
- */
 export function computePurchaseCyclePreview(
   card: CardCycleConfig,
   purchaseDateIso: string,

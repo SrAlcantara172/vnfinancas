@@ -54,6 +54,7 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
   const [recurring, setRecurring] = useState(false);
   const [doneOrPaid, setDoneOrPaid] = useState(false);
   const [cardId, setCardId] = useState("");
+  const [cardKind, setCardKind] = useState<CardKind>("credit");
   const [note, setNote] = useState("");
   const [invKind, setInvKind] = useState("Caixinha");
   const [savedAmount, setSavedAmount] = useState("");
@@ -73,6 +74,7 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
     setRecurring(false);
     setDoneOrPaid(false);
     setCardId(data.cards[0]?.id ?? "");
+    setCardKind("credit");
     setNote("");
     setInvKind("Caixinha");
     setErrorMsg("");
@@ -87,8 +89,9 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
   }
 
   const selectedCard = data.cards.find((c) => c.id === (cardId || data.cards[0]?.id));
+  const selectedIsMeal = selectedCard?.kind === "meal";
   const purchasePreview =
-    kind === "purchase" && selectedCard
+    kind === "purchase" && selectedCard && !selectedIsMeal
       ? computePurchaseCyclePreview(selectedCard, dateVal || `${monthVal || month}-01`, monthVal || month)
       : null;
 
@@ -106,12 +109,10 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
       setErrorMsg("Informe para quem é a transferência.");
       return;
     }
-    if (kind !== "card") {
-      const errAmt = validatePositiveAmount(parsedAmount, "Valor");
-      if (errAmt) {
-        setErrorMsg(errAmt);
-        return;
-      }
+    const errAmt = validatePositiveAmount(parsedAmount, kind === "card" ? (cardKind === "meal" ? "Recarga mensal" : "Limite") : "Valor");
+    if (errAmt) {
+      setErrorMsg(errAmt);
+      return;
     }
     if (kind === "bill" || kind === "transfer" || kind === "purchase") {
       const errInst = validateInstallments(recurring ? 1 : installments);
@@ -161,18 +162,22 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
         return;
       }
       const pDate = dateVal || todayIso();
-      const preview = computePurchaseCyclePreview(chosenCard, pDate, monthVal || month);
+      const preview =
+        chosenCard.kind === "meal"
+          ? null
+          : computePurchaseCyclePreview(chosenCard, pDate, monthVal || month);
+      const targetMonth = preview?.invoiceMonth ?? (pDate.slice(0, 7) || month);
       actions.add("purchases", {
         id: uid(),
         cardId: chosenCard.id,
         desc: desc.trim(),
         amount: toBrl(parsedAmount),
-        installments: recurring ? 1 : Math.min(120, Math.max(1, installments)),
-        month: preview.invoiceMonth,
+        installments: chosenCard.kind === "meal" || recurring ? 1 : Math.min(120, Math.max(1, installments)),
+        month: targetMonth,
         purchaseDate: pDate,
-        cycleMonth: preview.invoiceMonth,
+        cycleMonth: targetMonth,
         category: category || "Outros",
-        recurring,
+        recurring: chosenCard.kind === "meal" ? false : recurring,
         refunded: false,
         refundedInstallments: {},
         installmentOverrides: {},
@@ -181,30 +186,48 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
       });
     } else if (kind === "card") {
       const fd = new FormData(e.currentTarget);
-      const kindCard = (String(fd.get("kindCard") || "credit") as CardKind) === "meal" ? "meal" : "credit";
       const last4 = String(fd.get("last4") || "").replace(/\D/g, "").slice(0, 4);
-      const closingDay = Number(fd.get("closingDay"));
-      const dueDay = Number(fd.get("dueDay"));
-      const errLim = validatePositiveAmount(parsedAmount, "Limite");
-      if (errLim) return setErrorMsg(errLim);
-      const errClose = validateDay1To31(closingDay, "Dia de fechamento");
-      if (errClose) return setErrorMsg(errClose);
-      const errDue = validateDay1To31(dueDay, "Dia de vencimento");
-      if (errDue) return setErrorMsg(errDue);
-      actions.add("cards", {
-        id: uid(),
-        name: desc.trim(),
-        limit: toBrl(parsedAmount),
-        benefitLimit: kindCard === "meal" ? toBrl(parsedAmount) : 0,
-        dueDay,
-        closingDay,
-        cycleConfigured: true,
-        last4,
-        kind: kindCard,
-        paidInvoices: {},
-        mealAdjustmentsByMonth: {},
-        invoiceRefundsByMonth: {},
-      });
+      if (cardKind === "meal") {
+        const rechargeDay = Number(fd.get("rechargeDay") || 1);
+        const errRec = validateDay1To31(rechargeDay, "Dia da recarga");
+        if (errRec) return setErrorMsg(errRec);
+        actions.add("cards", {
+          id: uid(),
+          name: desc.trim(),
+          limit: toBrl(parsedAmount),
+          benefitLimit: toBrl(parsedAmount),
+          rechargeDay,
+          dueDay: 10,
+          closingDay: 28,
+          cycleConfigured: false,
+          last4,
+          kind: "meal",
+          paidInvoices: {},
+          mealAdjustmentsByMonth: {},
+          invoiceRefundsByMonth: {},
+        });
+      } else {
+        const closingDay = Number(fd.get("closingDay"));
+        const dueDay = Number(fd.get("dueDay"));
+        const errClose = validateDay1To31(closingDay, "Dia de fechamento");
+        if (errClose) return setErrorMsg(errClose);
+        const errDue = validateDay1To31(dueDay, "Dia de vencimento");
+        if (errDue) return setErrorMsg(errDue);
+        actions.add("cards", {
+          id: uid(),
+          name: desc.trim(),
+          limit: toBrl(parsedAmount),
+          benefitLimit: 0,
+          dueDay,
+          closingDay,
+          cycleConfigured: true,
+          last4,
+          kind: "credit",
+          paidInvoices: {},
+          mealAdjustmentsByMonth: {},
+          invoiceRefundsByMonth: {},
+        });
+      }
     } else if (kind === "investment") {
       actions.add("investments", {
         id: uid(),
@@ -248,6 +271,15 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
             <input value={desc} onChange={(e) => handleDescChange(e.target.value)} className="vn-input" required />
           </Field>
 
+          {kind === "card" && (
+            <Field label="Tipo">
+              <select value={cardKind} onChange={(e) => setCardKind(e.target.value === "meal" ? "meal" : "credit")} className="vn-input">
+                <option value="credit">Crédito</option>
+                <option value="meal">Benefício/Refeição</option>
+              </select>
+            </Field>
+          )}
+
           {(kind === "bill" || kind === "transfer" || kind === "purchase" || kind === "wish") && (
             <Field label={kind === "bill" ? "Categoria (obrigatória ou sugerida)" : "Categoria"}>
               <select
@@ -276,7 +308,7 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
               <select value={cardId} onChange={(e) => setCardId(e.target.value)} className="vn-input">
                 {data.cards.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name}
+                    {c.name} {c.kind === "meal" ? "(Benefício)" : "(Crédito)"}
                   </option>
                 ))}
               </select>
@@ -284,7 +316,17 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
           )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label={kind === "wish" ? `Meta (${sym})` : kind === "card" ? `Limite (${sym})` : `Valor (${sym})`}>
+            <Field
+              label={
+                kind === "wish"
+                  ? `Meta (${sym})`
+                  : kind === "card"
+                    ? cardKind === "meal"
+                      ? `Recarga mensal (${sym})`
+                      : `Limite (${sym})`
+                    : `Valor (${sym})`
+              }
+            >
               <input
                 type="number"
                 step="0.01"
@@ -295,7 +337,7 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
                 required
               />
             </Field>
-            {(kind === "bill" || kind === "transfer" || kind === "purchase") && (
+            {(kind === "bill" || kind === "transfer" || (kind === "purchase" && !selectedIsMeal)) && (
               <Field label="Parcelas">
                 <input
                   type="number"
@@ -339,6 +381,12 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
             </Field>
           )}
 
+          {kind === "purchase" && selectedIsMeal && (
+            <div className="mb-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[13px] text-emerald-200">
+              Compra no benefício: não gera fatura a pagar nem afeta saldo livre ou conta.
+            </div>
+          )}
+
           {kind === "purchase" && purchasePreview && (
             <div className="mb-3 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-[13px] text-slate-100">
               Esta compra fecha em{" "}
@@ -367,7 +415,18 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
             </Field>
           )}
 
-          {kind === "card" && (
+          {kind === "card" && cardKind === "meal" && (
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Final">
+                <input name="last4" maxLength={4} className="vn-input" />
+              </Field>
+              <Field label="Dia da recarga (1–31)">
+                <input name="rechargeDay" type="number" min={1} max={31} defaultValue={1} className="vn-input" required />
+              </Field>
+            </div>
+          )}
+
+          {kind === "card" && cardKind === "credit" && (
             <div className="grid grid-cols-3 gap-3">
               <Field label="Final">
                 <input name="last4" maxLength={4} className="vn-input" />
@@ -381,7 +440,7 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
             </div>
           )}
 
-          {(kind === "income" || kind === "bill" || kind === "transfer" || kind === "purchase") && (
+          {(kind === "income" || kind === "bill" || kind === "transfer" || (kind === "purchase" && !selectedIsMeal)) && (
             <label className="mb-3 flex items-center gap-2 text-[13.5px] text-slate-200">
               <input type="checkbox" checked={recurring} onChange={(e) => setRecurring(e.target.checked)} className="accent-primary" />
               Repetir todo mês (mensal)

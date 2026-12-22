@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Check, CreditCard, Pencil, Plus, RotateCcw, Search, Trash2, Undo2 } from "lucide-react";
+import { Check, CreditCard, Pencil, Plus, RotateCcw, Search, SlidersHorizontal, Trash2, Undo2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { MonthBar, Shell, useForm } from "@/components/vn/shell";
 import { Btn, CardBox, CardLimitBar, Empty, Field, Modal } from "@/components/vn/ui";
@@ -27,6 +27,7 @@ import {
   usedLimit,
   useVn,
   type Card,
+  type CardKind,
   type Purchase,
 } from "@/lib/vn-store";
 
@@ -46,11 +47,24 @@ function Page() {
   const [categoryFilter, setCategoryFilter] = useState("all");
 
   const [editingCard, setEditingCard] = useState<Card | null>(null);
+  const [editKind, setEditKind] = useState<CardKind>("credit");
   const [cardError, setCardError] = useState("");
   const [pendingCycleApply, setPendingCycleApply] = useState<{
     cardId: string;
-    patch: Partial<Card>;
+    patch: {
+      name: string;
+      kind: CardKind;
+      limit: number;
+      benefitLimit: number;
+      rechargeDay?: number | undefined;
+      closingDay?: number | undefined;
+      dueDay?: number | undefined;
+      last4?: string | undefined;
+    };
   } | null>(null);
+
+  const [adjustingMealCard, setAdjustingMealCard] = useState<Card | null>(null);
+  const [mealAdjustError, setMealAdjustError] = useState("");
 
   const [editingPurchase, setEditingPurchase] = useState<Purchase | null>(null);
   const [pCardId, setPCardId] = useState("");
@@ -70,13 +84,14 @@ function Page() {
       installments: number;
       purchaseDate: string;
       category: string;
-      installmentAmountOverride?: number;
-      preservePaid?: boolean;
+      installmentAmountOverride?: number | undefined;
+      preservePaid?: boolean | undefined;
     };
   } | null>(null);
 
   function openEditCard(card: Card) {
     setCardError("");
+    setEditKind(card.kind === "meal" ? "meal" : "credit");
     setEditingCard(card);
   }
 
@@ -85,13 +100,38 @@ function Page() {
     if (!editingCard) return;
     const fd = new FormData(e.currentTarget);
     const name = String(fd.get("name") || "").trim();
-    const limitVal = Number(fd.get("limit"));
+    const limitVal = Number(fd.get("limit") || 0);
     const benefitLimitVal = Number(fd.get("benefitLimit") || 0);
-    const closingDay = Number(fd.get("closingDay"));
-    const dueDay = Number(fd.get("dueDay"));
+    const rechargeDay = Number(fd.get("rechargeDay") || 1);
+    const closingDay = Number(fd.get("closingDay") || 28);
+    const dueDay = Number(fd.get("dueDay") || 10);
     const last4 = String(fd.get("last4") || "").replace(/\D/g, "").slice(0, 4);
 
     if (!name) return setCardError("Informe o nome do cartão.");
+
+    if (editKind === "meal") {
+      const errRec = validateDay1To31(rechargeDay, "Dia da recarga");
+      if (errRec) return setCardError(errRec);
+      const currentAvail = mealAvailableInMonth(data, editingCard, month).available;
+      const nextBenefitLimit = toBrl(Math.max(0, benefitLimitVal || limitVal));
+      actions.saveCardEditable(
+        editingCard.id,
+        {
+          name,
+          kind: "meal",
+          limit: nextBenefitLimit,
+          benefitLimit: nextBenefitLimit,
+          rechargeDay,
+          last4,
+        },
+        {
+          preserveCurrentBenefitBalance: editingCard.kind !== "meal" ? currentAvail : undefined,
+        },
+      );
+      setEditingCard(null);
+      return;
+    }
+
     const errLim = validatePositiveAmount(limitVal, "Limite total");
     if (errLim) return setCardError(errLim);
     const errClose = validateDay1To31(closingDay, "Dia de fechamento");
@@ -99,8 +139,9 @@ function Page() {
     const errDue = validateDay1To31(dueDay, "Dia de vencimento");
     if (errDue) return setCardError(errDue);
 
-    const patch: Partial<Card> = {
+    const payload = {
       name,
+      kind: "credit" as CardKind,
       limit: toBrl(limitVal),
       benefitLimit: toBrl(Math.max(0, benefitLimitVal)),
       closingDay,
@@ -112,13 +153,26 @@ function Page() {
     const hasLegacyPurchases = data.purchases.some((p) => p.cardId === editingCard.id);
 
     if (!wasConfigured && hasLegacyPurchases) {
-      setPendingCycleApply({ cardId: editingCard.id, patch });
+      setPendingCycleApply({ cardId: editingCard.id, patch: payload });
       setEditingCard(null);
       return;
     }
 
-    actions.updateCardCycle(editingCard.id, patch, { recalculateExisting: false });
+    actions.saveCardEditable(editingCard.id, payload, { recalculateExisting: false });
     setEditingCard(null);
+  }
+
+  function submitMealAdjustment(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!adjustingMealCard) return;
+    const fd = new FormData(e.currentTarget);
+    const actualBalance = Number(String(fd.get("actualBalance") || "0").replace(",", "."));
+    if (!Number.isFinite(actualBalance) || actualBalance < 0) {
+      setMealAdjustError("Informe um saldo válido.");
+      return;
+    }
+    actions.setMealMonthBalance(adjustingMealCard.id, month, toBrl(actualBalance));
+    setAdjustingMealCard(null);
   }
 
   function openEditPurchase(p: Purchase) {
@@ -205,7 +259,8 @@ function Page() {
   }
 
   const previewCard = data.cards.find((c) => c.id === pCardId);
-  const editPreview = previewCard && editingPurchase
+  const previewIsMeal = previewCard?.kind === "meal";
+  const editPreview = previewCard && !previewIsMeal && editingPurchase
     ? computePurchaseCyclePreview(previewCard, pDate || `${month}-01`, month)
     : null;
 
@@ -214,7 +269,7 @@ function Page() {
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold">Cartões</h1>
-          <p className="text-[13.5px] text-slate-300">Ciclos, limites e compras de {monthLabel(month)}.</p>
+          <p className="text-[13.5px] text-slate-300">Crédito, benefícios recarregáveis e compras de {monthLabel(month)}.</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <MonthBar />
@@ -245,6 +300,8 @@ function Page() {
             const inv = invoice(data, c.id, month);
             const paid = isInvoicePaid(c, month, data);
             const mealInfo = mealAvailableInMonth(data, c, month);
+            const mealPct = mealInfo.budget > 0 ? Math.min(100, Math.round((mealInfo.spent / mealInfo.budget) * 100)) : 0;
+            const mealAlert = mealInfo.budget > 0 && (mealInfo.spent / mealInfo.budget) > 0.9;
 
             const purchases = data.purchases.filter((p) => {
               if (p.cardId !== c.id) return false;
@@ -254,7 +311,7 @@ function Page() {
               const activeVal = purchaseInstallmentInInvoiceMonth(p, p.amount, month);
               const isRefundedHere = isInstallmentRefunded(p, month);
               const isOriginCycle = purchaseBaseInvoiceMonth(p) === month;
-              return activeVal > 0 || (isRefundedHere && isOriginCycle);
+              return activeVal > 0 || (isRefundedHere && isOriginCycle) || (meal && p.month === month);
             });
 
             return (
@@ -263,12 +320,17 @@ function Page() {
                 title={c.name}
                 sub={
                   meal
-                    ? `Benefício/Refeição · Limite: ${brl(c.benefitLimit ?? c.limit, hide)}`
-                    : `Fechamento dia ${c.closingDay} · Vencimento dia ${c.dueDay}${hasCycleConfigured(c) ? "" : " (sem ciclo definido)"}`
+                    ? `Benefício/Refeição · Recarga ${brl(mealInfo.recharge, hide)} dia ${c.rechargeDay ?? 1} · Sem fatura`
+                    : `Crédito · Fechamento dia ${c.closingDay} · Vencimento dia ${c.dueDay}${hasCycleConfigured(c) ? "" : " (sem ciclo definido)"}`
                 }
                 icon={<CreditCard className="h-4 w-4" />}
                 action={
                   <div className="flex flex-wrap items-center gap-2">
+                    {meal && (
+                      <Btn variant="ghost" onClick={() => { setMealAdjustError(""); setAdjustingMealCard(c); }}>
+                        <SlidersHorizontal className="h-3.5 w-3.5" />Ajustar saldo
+                      </Btn>
+                    )}
                     <Btn variant="ghost" onClick={() => openEditCard(c)}>
                       <Pencil className="h-3.5 w-3.5" />Editar cartão
                     </Btn>
@@ -288,7 +350,10 @@ function Page() {
               >
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[13px] text-slate-300">
                   {meal ? (
-                    <span>Disponível: <strong className="tabular-nums text-success">{brl(mealInfo.available, hide)}</strong></span>
+                    <span>
+                      Saldo: <strong className="tabular-nums text-success">{brl(mealInfo.available, hide)}</strong>
+                      {" · "}Gasto no mês: <strong className="tabular-nums text-warning">{brl(mealInfo.spent, hide)}</strong>
+                    </span>
                   ) : (
                     <span>Fatura do ciclo: <strong className="tabular-nums text-warning">{brl(inv, hide)}</strong></span>
                   )}
@@ -301,8 +366,23 @@ function Page() {
                   </button>
                 </div>
 
-                {!meal && c.limit > 0 && (
-                  <CardLimitBar usedLabel={brl(used, hide)} limitLabel={brl(c.limit, hide)} pct={pct} />
+                {meal ? (
+                  <div className="space-y-1.5">
+                    <CardLimitBar
+                      usedLabel={brl(mealInfo.spent, hide)}
+                      limitLabel={brl(mealInfo.budget, hide)}
+                      pct={mealPct}
+                    />
+                    {mealAlert && (
+                      <p className="text-[12px] font-medium text-destructive">
+                        Alerta: gasto do mês ultrapassou 90% da recarga + saldo disponível.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  c.limit > 0 && (
+                    <CardLimitBar usedLabel={brl(used, hide)} limitLabel={brl(c.limit, hide)} pct={pct} />
+                  )
                 )}
 
                 {purchases.length === 0 ? (
@@ -333,15 +413,14 @@ function Page() {
                             <p className="text-[13px] text-slate-300">
                               {p.category}
                               {p.purchaseDate ? ` · compra ${p.purchaseDate}` : ""}
-                              {" · "}
-                              {p.installments > 1 ? `${p.installments}x · total ${brl(p.amount, hide)}` : "à vista"}
+                              {!meal && p.installments > 1 ? ` · ${p.installments}x · total ${brl(p.amount, hide)}` : ""}
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="tabular-nums mr-1 font-medium">
-                              {brl(isEstornada ? p.amount / Math.max(1, p.installments) : instValue, hide)}
+                              {brl(isEstornada ? p.amount / Math.max(1, p.installments) : instValue || p.amount, hide)}
                             </span>
-                            {!isEstornada && (
+                            {!meal && !isEstornada && (
                               <button
                                 type="button"
                                 onClick={() => actions.togglePurchasePaid(p.id, month)}
@@ -372,7 +451,7 @@ function Page() {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => actions.togglePurchaseRefund(p.id, p.installments > 1 ? month : undefined)}
+                                onClick={() => actions.togglePurchaseRefund(p.id, !meal && p.installments > 1 ? month : undefined)}
                                 className="inline-flex min-h-9 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[12px] text-amber-300 hover:bg-accent"
                               >
                                 <RotateCcw className="h-3.5 w-3.5" />Estornar
@@ -398,7 +477,6 @@ function Page() {
         </div>
       )}
 
-      {/* Modal Editar Cartão */}
       <Modal open={!!editingCard} onClose={() => setEditingCard(null)} title="Editar cartão">
         {editingCard && (
           <form onSubmit={submitCardEdit}>
@@ -410,25 +488,56 @@ function Page() {
             <Field label="Nome do cartão">
               <input name="name" defaultValue={editingCard.name} className="vn-input" required />
             </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label={`Limite total (${sym})`}>
-                <input name="limit" type="number" step="0.01" min="0.01" defaultValue={fromBrl(editingCard.limit)} className="vn-input" required />
-              </Field>
-              <Field label={`Limite refeição/benefício (${sym})`}>
-                <input name="benefitLimit" type="number" step="0.01" min="0" defaultValue={fromBrl(editingCard.benefitLimit ?? 0)} className="vn-input" />
-              </Field>
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <Field label="Fechamento (1–31)">
-                <input name="closingDay" type="number" min={1} max={31} defaultValue={editingCard.closingDay || 28} className="vn-input" required />
-              </Field>
-              <Field label="Vencimento (1–31)">
-                <input name="dueDay" type="number" min={1} max={31} defaultValue={editingCard.dueDay || 10} className="vn-input" required />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="Tipo">
+                <select value={editKind} onChange={(e) => setEditKind(e.target.value === "meal" ? "meal" : "credit")} className="vn-input">
+                  <option value="credit">Crédito</option>
+                  <option value="meal">Benefício/Refeição</option>
+                </select>
               </Field>
               <Field label="Final">
                 <input name="last4" maxLength={4} defaultValue={editingCard.last4 ?? ""} className="vn-input" />
               </Field>
             </div>
+
+            {editKind === "meal" ? (
+              <div className="grid grid-cols-2 gap-3">
+                <Field label={`Recarga mensal (${sym})`}>
+                  <input
+                    name="benefitLimit"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    defaultValue={fromBrl(editingCard.benefitLimit ?? editingCard.limit)}
+                    className="vn-input"
+                    required
+                  />
+                </Field>
+                <Field label="Dia da recarga (1–31)">
+                  <input name="rechargeDay" type="number" min={1} max={31} defaultValue={editingCard.rechargeDay ?? 1} className="vn-input" required />
+                </Field>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label={`Limite total (${sym})`}>
+                    <input name="limit" type="number" step="0.01" min="0.01" defaultValue={fromBrl(editingCard.limit)} className="vn-input" required />
+                  </Field>
+                  <Field label={`Reserva benefício (${sym})`}>
+                    <input name="benefitLimit" type="number" step="0.01" min="0" defaultValue={fromBrl(editingCard.benefitLimit ?? 0)} className="vn-input" />
+                  </Field>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Fechamento (1–31)">
+                    <input name="closingDay" type="number" min={1} max={31} defaultValue={editingCard.closingDay || 28} className="vn-input" required />
+                  </Field>
+                  <Field label="Vencimento (1–31)">
+                    <input name="dueDay" type="number" min={1} max={31} defaultValue={editingCard.dueDay || 10} className="vn-input" required />
+                  </Field>
+                </div>
+              </>
+            )}
+
             <div className="flex gap-2">
               <Btn type="button" variant="ghost" onClick={() => setEditingCard(null)} className="flex-1">Cancelar</Btn>
               <Btn type="submit" className="flex-1">Salvar cartão</Btn>
@@ -437,12 +546,38 @@ function Page() {
         )}
       </Modal>
 
-      {/* Confirmação de recálculo para compras antigas sem fechamento */}
-      <Modal
-        open={!!pendingCycleApply}
-        onClose={() => setPendingCycleApply(null)}
-        title="Aplicar fechamento e vencimento"
-      >
+      <Modal open={!!adjustingMealCard} onClose={() => setAdjustingMealCard(null)} title="Ajustar saldo do benefício">
+        {adjustingMealCard && (
+          <form onSubmit={submitMealAdjustment}>
+            {mealAdjustError && (
+              <div className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">
+                {mealAdjustError}
+              </div>
+            )}
+            <p className="mb-3 text-[13px] text-slate-300">
+              Saldo calculado em {monthLabel(month)}:{" "}
+              <strong className="text-success">{brl(mealAvailableInMonth(data, adjustingMealCard, month).available, hide)}</strong>.
+            </p>
+            <Field label={`Saldo real no app (${sym})`}>
+              <input
+                name="actualBalance"
+                type="number"
+                step="0.01"
+                min="0"
+                defaultValue={fromBrl(mealAvailableInMonth(data, adjustingMealCard, month).available)}
+                className="vn-input"
+                required
+              />
+            </Field>
+            <div className="flex gap-2">
+              <Btn type="button" variant="ghost" onClick={() => setAdjustingMealCard(null)} className="flex-1">Cancelar</Btn>
+              <Btn type="submit" className="flex-1">Salvar ajuste</Btn>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal open={!!pendingCycleApply} onClose={() => setPendingCycleApply(null)} title="Aplicar fechamento e vencimento">
         {pendingCycleApply && (
           <div className="space-y-4 text-sm">
             <p className="text-slate-200">
@@ -454,7 +589,7 @@ function Page() {
                 variant="ghost"
                 className="flex-1"
                 onClick={() => {
-                  actions.updateCardCycle(pendingCycleApply.cardId, pendingCycleApply.patch, { recalculateExisting: false });
+                  actions.saveCardEditable(pendingCycleApply.cardId, pendingCycleApply.patch, { recalculateExisting: false });
                   setPendingCycleApply(null);
                 }}
               >
@@ -464,7 +599,7 @@ function Page() {
                 type="button"
                 className="flex-1"
                 onClick={() => {
-                  actions.updateCardCycle(pendingCycleApply.cardId, pendingCycleApply.patch, { recalculateExisting: true });
+                  actions.saveCardEditable(pendingCycleApply.cardId, pendingCycleApply.patch, { recalculateExisting: true });
                   setPendingCycleApply(null);
                 }}
               >
@@ -475,7 +610,6 @@ function Page() {
         )}
       </Modal>
 
-      {/* Modal Editar Compra / Parcelas */}
       <Modal open={!!editingPurchase} onClose={() => setEditingPurchase(null)} title="Editar compra e parcelas">
         {editingPurchase && (
           <form onSubmit={submitPurchaseEdit}>
@@ -504,10 +638,10 @@ function Page() {
                 <input type="number" step="0.01" min="0.01" value={pAmount} onChange={(e) => handleTotalChange(e.target.value)} className="vn-input" required />
               </Field>
               <Field label="Parcelas">
-                <input type="number" min={1} max={120} value={pInstallments} onChange={(e) => handleInstallmentsChange(e.target.value)} className="vn-input" required />
+                <input type="number" min={1} max={120} disabled={previewIsMeal} value={previewIsMeal ? 1 : pInstallments} onChange={(e) => handleInstallmentsChange(e.target.value)} className="vn-input" required />
               </Field>
               <Field label={`Parcela (${sym})`}>
-                <input type="number" step="0.01" min="0.01" value={pInstallmentValue} onChange={(e) => handleInstallmentValueChange(e.target.value)} className="vn-input" required />
+                <input type="number" step="0.01" min="0.01" disabled={previewIsMeal} value={previewIsMeal ? pAmount : pInstallmentValue} onChange={(e) => handleInstallmentValueChange(e.target.value)} className="vn-input" required />
               </Field>
             </div>
             <Field label="Data da compra">
@@ -531,7 +665,6 @@ function Page() {
         )}
       </Modal>
 
-      {/* Confirmação ao alterar compra que já tem parcelas pagas/conferidas */}
       <Modal open={!!pendingPurchaseSave} onClose={() => setPendingPurchaseSave(null)} title="Parcelas já conferidas">
         {pendingPurchaseSave && (
           <div className="space-y-4 text-sm">
