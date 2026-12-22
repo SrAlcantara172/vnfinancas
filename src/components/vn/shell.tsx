@@ -18,29 +18,21 @@ import {
 } from "lucide-react";
 import { actions, addMonths, auth, monthLabel, useVn } from "@/lib/vn-store";
 import { EntryModal, type FormKind } from "./forms";
-import { Modal } from "./ui";
+import { Logo, Modal } from "./ui";
 
 const nav = [
   { to: "/", label: "Visão geral", mobileLabel: "Visão", icon: LayoutDashboard },
   { to: "/rendas", label: "Rendas", mobileLabel: "Rendas", icon: Wallet },
   { to: "/contas", label: "Contas", mobileLabel: "Contas", icon: Receipt },
-  { to: "/transferencias", label: "Transferências", mobileLabel: "Transf.", icon: ArrowLeftRight },
+  { to: "/transferencias", label: "Transferências", mobileLabel: "Transferências", icon: ArrowLeftRight },
   { to: "/cartoes", label: "Cartões", mobileLabel: "Cartões", icon: CreditCard },
   { to: "/investimentos", label: "Investimentos", mobileLabel: "Cofrinho", icon: PiggyBank },
   { to: "/desejos", label: "Desejos", mobileLabel: "Desejos", icon: Gift },
 ] as const;
 
-export function Logo() {
-  return (
-    <div className="flex items-center gap-2 font-semibold tracking-tight">
-      <img src="/icon.svg" alt="" className="h-7 w-7 rounded-lg" />
-      <span>VnFinanças</span>
-    </div>
-  );
-}
-
 export function MonthBar() {
   const { month, hide } = useVn();
+  const toggleLabel = hide ? "Mostrar valores" : "Ocultar valores";
   return (
     <div className="flex items-center gap-2">
       <div className="flex items-center rounded-md border border-border bg-card">
@@ -48,27 +40,30 @@ export function MonthBar() {
           type="button"
           aria-label="Mês anterior"
           onClick={() => actions.setMonth(addMonths(month, -1))}
-          className="p-2 text-muted-foreground transition-colors hover:text-foreground"
+          className="min-h-10 p-2 text-muted-foreground transition-colors hover:text-foreground"
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
-        <span className="min-w-28 text-center text-xs capitalize">{monthLabel(month)}</span>
+        <span className="min-w-32 text-center text-sm capitalize text-foreground">{monthLabel(month)}</span>
         <button
           type="button"
           aria-label="Próximo mês"
           onClick={() => actions.setMonth(addMonths(month, 1))}
-          className="p-2 text-muted-foreground transition-colors hover:text-foreground"
+          className="min-h-10 p-2 text-muted-foreground transition-colors hover:text-foreground"
         >
           <ChevronRight className="h-4 w-4" />
         </button>
       </div>
       <button
         type="button"
-        aria-label="Ocultar valores"
+        aria-label={toggleLabel}
+        title={toggleLabel}
+        aria-pressed={hide}
         onClick={actions.toggleHide}
-        className="rounded-md border border-border bg-card p-2 text-muted-foreground transition-colors hover:text-foreground"
+        className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
       >
         {hide ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        <span className="hidden sm:inline">{toggleLabel}</span>
       </button>
     </div>
   );
@@ -76,15 +71,19 @@ export function MonthBar() {
 
 function CurrencySwitch() {
   const { currency, rate, rateLive } = useVn();
-  const opts = [["BRL", "R$"], ["EUR", "€"]] as const;
+  const opts = [
+    ["BRL", "R$"],
+    ["EUR", "€"],
+  ] as const;
   const fmt = rate.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return (
     <div className="flex items-center gap-2">
       <span
-        className="tabular-nums hidden whitespace-nowrap text-xs text-muted-foreground sm:inline"
+        className="hidden whitespace-nowrap text-xs text-slate-300 tabular-nums sm:inline"
         title={rateLive ? "Cotação atualizada" : "Cotação estimada (sem conexão com a API)"}
       >
-        1 € = R$ {fmt}{rateLive ? "" : " ~"}
+        1 € = R$ {fmt}
+        {rateLive ? "" : " ~"}
       </span>
       <div role="group" aria-label="Moeda" className="flex rounded-md border border-border bg-card p-0.5 text-xs">
         {opts.map(([c, s]) => (
@@ -93,8 +92,8 @@ function CurrencySwitch() {
             type="button"
             aria-pressed={currency === c}
             onClick={() => actions.setCurrency(c)}
-            className={`rounded px-2 py-1 font-medium transition-colors ${
-              currency === c ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+            className={`rounded px-2.5 py-1.5 font-medium transition-colors ${
+              currency === c ? "bg-primary text-primary-foreground" : "text-slate-300 hover:text-foreground"
             }`}
           >
             {s} {c}
@@ -105,8 +104,41 @@ function CurrencySwitch() {
   );
 }
 
+function DashboardSkeleton() {
+  return (
+    <div className="min-h-screen bg-background px-4 py-6 md:px-8 xl:px-10">
+      <div className="mx-auto max-w-[1600px] space-y-6">
+        <div className="flex items-center justify-between border-b border-border pb-4">
+          <div className="flex items-center gap-3">
+            <Logo />
+            <span className="inline-flex items-center gap-2 text-xs text-slate-300">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-primary" />
+              Carregando finanças...
+            </span>
+          </div>
+          <div className="h-9 w-36 animate-pulse rounded-md bg-muted" />
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="h-36 animate-pulse rounded-2xl border border-border bg-card/70" />
+          <div className="h-36 animate-pulse rounded-2xl border border-border bg-card/70" />
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="h-28 animate-pulse rounded-2xl border border-border bg-card/70" />
+          <div className="h-28 animate-pulse rounded-2xl border border-border bg-card/70" />
+          <div className="h-28 animate-pulse rounded-2xl border border-border bg-card/70" />
+          <div className="h-28 animate-pulse rounded-2xl border border-border bg-card/70" />
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="h-64 animate-pulse rounded-2xl border border-border bg-card/70" />
+          <div className="h-64 animate-pulse rounded-2xl border border-border bg-card/70" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function Shell({ title, children }: { title: string; children: ReactNode }) {
-  const { user, authReady, error } = useVn();
+  const { user, authReady, loadingData, error } = useVn();
   const navigate = useNavigate();
   const [ready, setReady] = useState(false);
   const [form, setForm] = useState<FormKind | null>(null);
@@ -120,27 +152,28 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
     if (ready && authReady && !user) navigate({ to: "/login" });
   }, [ready, authReady, user, navigate]);
 
-  if (!ready || !authReady || !user) return <div className="min-h-screen bg-background" />;
+  if (!ready || !authReady || (user && loadingData)) return <DashboardSkeleton />;
+  if (!user) return <div className="min-h-screen bg-background" />;
 
   const linkCls =
-    "flex items-center gap-3 rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
+    "flex min-h-10 items-center gap-3 rounded-md px-3 py-2 text-sm text-slate-300 transition-colors hover:bg-accent hover:text-foreground";
 
   return (
-    <div className="flex min-h-screen w-full bg-background">
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-border p-4 md:flex">
+    <div className="flex min-h-screen w-full bg-background text-[13.5px] leading-relaxed">
+      <aside className="sticky top-0 hidden h-screen w-56 shrink-0 flex-col border-r border-border bg-card/40 p-4 md:flex">
         <Logo />
-        <p className="mb-2 mt-8 px-3 text-[11px] uppercase tracking-wider text-muted-foreground">Finanças</p>
-        <nav className="space-y-1">
+        <p className="mb-2 mt-6 px-3 text-xs font-medium uppercase tracking-wider text-slate-400">Finanças</p>
+        <nav aria-label="Navegação principal" className="space-y-1">
           {nav.map((n) => (
             <Link
               key={n.to}
               to={n.to}
               className={linkCls}
-              activeProps={{ className: "bg-accent text-foreground" }}
+              activeProps={{ className: "bg-accent text-foreground font-medium" }}
               activeOptions={{ exact: true }}
             >
-              <n.icon className="h-4 w-4" />
-              {n.label}
+              <n.icon className="h-4 w-4 shrink-0" />
+              <span className="truncate">{n.label}</span>
             </Link>
           ))}
         </nav>
@@ -150,21 +183,23 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
             {user.name.slice(0, 2).toUpperCase()}
           </div>
           <div className="min-w-0 flex-1 pr-1">
-            <p className="truncate text-sm leading-tight">{user.name}</p>
-            <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+            <p className="truncate text-sm font-medium leading-tight text-foreground">{user.name}</p>
+            <p className="truncate text-xs text-slate-400">{user.email}</p>
           </div>
           <Link
             to="/integracao"
             aria-label="Integração MacroDroid"
-            className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+            title="Integração MacroDroid"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded text-slate-300 hover:bg-accent hover:text-foreground"
           >
             <Plug className="h-4 w-4" />
           </Link>
           <button
             type="button"
             aria-label="Sair"
+            title="Sair"
             onClick={() => auth.signOut()}
-            className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded text-slate-300 hover:bg-accent hover:text-foreground"
           >
             <LogOut className="h-4 w-4" />
           </button>
@@ -172,42 +207,42 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 items-center justify-between border-b border-border px-4 md:px-8">
+        <header className="flex h-14 items-center justify-between border-b border-border px-4 md:px-6 xl:px-8">
           <div className="md:hidden">
             <Logo />
           </div>
-          <p className="hidden text-sm text-muted-foreground md:block">
-            Meu espaço / <span className="text-foreground">{title}</span>
+          <p className="hidden text-sm text-slate-300 md:block">
+            Meu espaço / <span className="font-medium text-foreground">{title}</span>
           </p>
           <div className="flex items-center gap-2">
             <CurrencySwitch />
             <button
               type="button"
               onClick={() => setPicker(true)}
-              className="hidden items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 md:inline-flex"
+              className="hidden min-h-10 items-center gap-2 rounded-md bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 md:inline-flex"
             >
               <Plus className="h-4 w-4" />
               Novo lançamento
             </button>
-            <Link to="/integracao" aria-label="Integração MacroDroid" className="p-2 text-muted-foreground md:hidden">
+            <Link to="/integracao" aria-label="Integração MacroDroid" className="grid h-10 w-10 place-items-center text-slate-300 md:hidden">
               <Plug className="h-4 w-4" />
             </Link>
             <button
               type="button"
               aria-label="Sair"
               onClick={() => auth.signOut()}
-              className="p-2 text-muted-foreground md:hidden"
+              className="grid h-10 w-10 place-items-center text-slate-300 md:hidden"
             >
               <LogOut className="h-4 w-4" />
             </button>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-32 pt-6 md:px-8 md:pb-10">
+        <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pb-32 pt-6 md:px-6 xl:px-8 md:pb-10">
           {error && (
             <div
               role="alert"
-              className="mb-4 flex items-start justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+              className="mb-4 flex items-start justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
             >
               <span>{error}</span>
               <button type="button" onClick={actions.clearError} className="shrink-0 underline">
@@ -219,13 +254,16 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
         </main>
       </div>
 
-      <nav className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-between gap-1 overflow-x-auto border-t border-border bg-background/95 px-1.5 py-1.5 backdrop-blur md:hidden">
+      <nav
+        aria-label="Menu inferior"
+        className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-between gap-1 overflow-x-auto border-t border-border bg-background/95 px-1.5 py-1.5 backdrop-blur md:hidden"
+      >
         {nav.map((n) => (
           <Link
             key={n.to}
             to={n.to}
-            className="flex min-w-[58px] shrink-0 flex-col items-center gap-1 rounded-md px-1.5 py-1.5 text-[10px] text-muted-foreground transition-colors"
-            activeProps={{ className: "bg-primary/10 text-primary font-medium" }}
+            className="flex min-h-12 min-w-[64px] shrink-0 flex-col items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-slate-300 transition-colors"
+            activeProps={{ className: "bg-primary/15 text-primary font-medium" }}
             activeOptions={{ exact: true }}
           >
             <n.icon className="h-4 w-4" />
@@ -244,7 +282,7 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
       </button>
 
       <Modal open={picker} onClose={() => setPicker(false)} title="O que deseja lançar?">
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {(
             [
               ["income", "Renda", Wallet],
@@ -252,6 +290,8 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
               ["transfer", "Transferência", ArrowLeftRight],
               ["purchase", "Compra no cartão", CreditCard],
               ["card", "Novo cartão", CreditCard],
+              ["investment", "Investimento", PiggyBank],
+              ["wish", "Desejo", Gift],
             ] as const
           ).map(([k, l, I]) => (
             <button
@@ -261,9 +301,9 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
                 setPicker(false);
                 setForm(k);
               }}
-              className="flex items-center gap-2 rounded-lg border border-border p-3 text-left text-sm hover:bg-accent"
+              className="flex min-h-12 items-center gap-2.5 rounded-lg border border-border p-3 text-left text-sm text-foreground hover:bg-accent"
             >
-              <I className="h-4 w-4 text-primary" />
+              <I className="h-4 w-4 shrink-0 text-primary" />
               {l}
             </button>
           ))}
@@ -274,7 +314,6 @@ export function Shell({ title, children }: { title: string; children: ReactNode 
   );
 }
 
-/** Abre um formulário específico a partir de páginas internas. */
 export function useForm() {
   const [form, setForm] = useState<FormKind | null>(null);
   return { open: setForm, modal: <EntryModal kind={form} onClose={() => setForm(null)} /> };

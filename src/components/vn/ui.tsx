@@ -1,6 +1,15 @@
 import { X } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
+export function Logo() {
+  return (
+    <div className="flex items-center gap-2 font-semibold tracking-tight text-foreground">
+      <img src="/icon.svg" alt="" className="h-7 w-7 rounded-lg" />
+      <span>VnFinanças</span>
+    </div>
+  );
+}
+
 export function Modal({
   open,
   onClose,
