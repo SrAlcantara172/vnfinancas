@@ -1,6 +1,14 @@
 import { useSyncExternalStore } from "react";
 import type { RealtimeChannel, Session } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
+import {
+  computePurchaseCyclePreview,
+  hasCycleConfigured,
+  isInstallmentRefunded,
+  purchaseBaseInvoiceMonth,
+  purchaseInstallmentInInvoiceMonth,
+  purchaseRemainingLimitBrl,
+} from "./card-cycle";
 
 export type Income = {
   id: string;
@@ -39,8 +47,10 @@ export type Card = {
   id: string;
   name: string;
   limit: number;
+  benefitLimit?: number | undefined;
   dueDay: number;
   closingDay?: number | undefined;
+  cycleConfigured?: boolean | undefined;
   invoiceMonth?: string | undefined;
   last4?: string | undefined;
   kind?: CardKind | undefined;
@@ -55,8 +65,13 @@ export type Purchase = {
   amount: number;
   installments: number;
   month: string;
+  purchaseDate?: string | undefined;
+  cycleMonth?: string | undefined;
   category: string;
   recurring?: boolean | undefined;
+  refunded?: boolean | undefined;
+  refundedInstallments?: Record<string, boolean> | undefined;
+  installmentOverrides?: Record<string, number> | undefined;
   paidMonths?: Record<string, boolean> | undefined;
   refundsByMonth?: Record<string, number> | undefined;
 };
@@ -132,9 +147,15 @@ type Row = Record<string, any>;
 const COL: Record<string, string> = {
   desc: "description",
   limit: "credit_limit",
+  benefitLimit: "benefit_limit",
   dueDay: "due_day",
   closingDay: "closing_day",
+  cycleConfigured: "cycle_configured",
   invoiceMonth: "invoice_month",
+  purchaseDate: "purchase_date",
+  cycleMonth: "cycle_month",
+  refundedInstallments: "refunded_installments",
+  installmentOverrides: "installment_overrides",
   paidInvoices: "paid_invoices",
   mealAdjustmentsByMonth: "meal_adjustments_by_month",
   invoiceRefundsByMonth: "invoice_refunds_by_month",
@@ -205,12 +226,14 @@ const fromCard = (r: Row): Card => {
     limit: Number(r["credit_limit"] ?? 0),
     dueDay: Number(r["due_day"] ?? 10),
     closingDay: r["closing_day"] != null ? Number(r["closing_day"]) : 28,
+    cycleConfigured: Boolean(r["cycle_configured"]),
     kind: r["kind"] === "meal" ? "meal" : "credit",
     paidInvoices:
       r["paid_invoices"] && typeof r["paid_invoices"] === "object"
         ? (r["paid_invoices"] as Record<string, boolean>)
         : {},
   };
+  if (r["benefit_limit"] != null) card.benefitLimit = Number(r["benefit_limit"]);
   if (r["invoice_month"] != null) card.invoiceMonth = String(r["invoice_month"]);
   if (r["last4"] != null) card.last4 = String(r["last4"]);
   if (r["meal_adjustments_by_month"] && typeof r["meal_adjustments_by_month"] === "object") {
@@ -222,24 +245,38 @@ const fromCard = (r: Row): Card => {
   return card;
 };
 
-const fromPurchase = (r: Row): Purchase => ({
-  id: String(r["id"] ?? ""),
-  cardId: String(r["card_id"] ?? ""),
-  desc: String(r["description"] ?? ""),
-  amount: Number(r["amount"] ?? 0),
-  installments: Number(r["installments"] ?? 1),
-  month: String(r["month"] ?? ""),
-  category: String(r["category"] ?? "Outros"),
-  recurring: Boolean(r["recurring"]),
-  paidMonths:
-    r["paid_months"] && typeof r["paid_months"] === "object"
-      ? (r["paid_months"] as Record<string, boolean>)
-      : {},
-  refundsByMonth:
-    r["refunds_by_month"] && typeof r["refunds_by_month"] === "object"
-      ? (r["refunds_by_month"] as Record<string, number>)
-      : {},
-});
+const fromPurchase = (r: Row): Purchase => {
+  const p: Purchase = {
+    id: String(r["id"] ?? ""),
+    cardId: String(r["card_id"] ?? ""),
+    desc: String(r["description"] ?? ""),
+    amount: Number(r["amount"] ?? 0),
+    installments: Number(r["installments"] ?? 1),
+    month: String(r["month"] ?? ""),
+    category: String(r["category"] ?? "Outros"),
+    recurring: Boolean(r["recurring"]),
+    refunded: Boolean(r["refunded"]),
+    refundedInstallments:
+      r["refunded_installments"] && typeof r["refunded_installments"] === "object"
+        ? (r["refunded_installments"] as Record<string, boolean>)
+        : {},
+    installmentOverrides:
+      r["installment_overrides"] && typeof r["installment_overrides"] === "object"
+        ? (r["installment_overrides"] as Record<string, number>)
+        : {},
+    paidMonths:
+      r["paid_months"] && typeof r["paid_months"] === "object"
+        ? (r["paid_months"] as Record<string, boolean>)
+        : {},
+    refundsByMonth:
+      r["refunds_by_month"] && typeof r["refunds_by_month"] === "object"
+        ? (r["refunds_by_month"] as Record<string, number>)
+        : {},
+  };
+  if (r["purchase_date"] != null) p.purchaseDate = String(r["purchase_date"]);
+  if (r["cycle_month"] != null) p.cycleMonth = String(r["cycle_month"]);
+  return p;
+};
 
 const fromInvestment = (r: Row): Investment => {
   const inv: Investment = {
@@ -448,6 +485,114 @@ export const actions = {
     set({ data: next });
     persist(() => supabase.from(k).delete().eq("id", id));
   },
+  updateCardCycle(cardId: string, patch: Partial<Card>, options?: { recalculateExisting?: boolean }) {
+    const nextPatch: Partial<Card> = { ...patch, cycleConfigured: true };
+    const updatedCards = state.data.cards.map((c) => (c.id === cardId ? { ...c, ...nextPatch } : c));
+    const card = updatedCards.find((c) => c.id === cardId);
+
+    const updatedPurchases =
+      card && options?.recalculateExisting
+        ? state.data.purchases.map((p) => {
+            if (p.cardId !== cardId) return p;
+            const baseDate = p.purchaseDate ?? `${p.month}-01`;
+            const preview = computePurchaseCyclePreview(card, baseDate, p.month);
+            return { ...p, cycleMonth: preview.invoiceMonth };
+          })
+        : state.data.purchases;
+
+    set({ data: { ...state.data, cards: updatedCards, purchases: updatedPurchases } });
+
+    const run = async () => {
+      const cardRes = await supabase.from("cards").update(toDb(nextPatch)).eq("id", cardId);
+      if (cardRes.error) return { error: cardRes.error };
+      if (options?.recalculateExisting) {
+        const targets = updatedPurchases.filter((p) => p.cardId === cardId);
+        for (const p of targets) {
+          const pRes = await supabase.from("purchases").update(toDb({ cycleMonth: p.cycleMonth })).eq("id", p.id);
+          if (pRes.error) return { error: pRes.error };
+        }
+      }
+      return { error: null };
+    };
+    persist(run);
+  },
+  updatePurchaseEditable(
+    purchaseId: string,
+    next: {
+      cardId: string;
+      desc: string;
+      amount: number;
+      installments: number;
+      purchaseDate: string;
+      category: string;
+      installmentAmountOverride?: number;
+      preservePaid?: boolean;
+    },
+  ) {
+    const card = state.data.cards.find((c) => c.id === next.cardId);
+    const preview = card ? computePurchaseCyclePreview(card, next.purchaseDate, next.purchaseDate.slice(0, 7)) : null;
+    const cycleMonth = preview?.invoiceMonth ?? next.purchaseDate.slice(0, 7);
+
+    let updatedRecord: Purchase | null = null;
+    const updatedPurchases = state.data.purchases.map((p) => {
+      if (p.id !== purchaseId) return p;
+      const paidMonths = next.preservePaid ? { ...(p.paidMonths ?? {}) } : {};
+      const overrides: Record<string, number> = { ...(p.installmentOverrides ?? {}) };
+      if (typeof next.installmentAmountOverride === "number" && next.installmentAmountOverride > 0) {
+        overrides[cycleMonth] = Math.round(next.installmentAmountOverride * 100) / 100;
+      }
+      updatedRecord = {
+        ...p,
+        cardId: next.cardId,
+        desc: next.desc,
+        amount: next.amount,
+        installments: next.installments,
+        purchaseDate: next.purchaseDate,
+        month: cycleMonth,
+        cycleMonth,
+        category: next.category,
+        paidMonths,
+        installmentOverrides: overrides,
+      };
+      return updatedRecord;
+    });
+
+    set({ data: { ...state.data, purchases: updatedPurchases } });
+    if (!updatedRecord) return;
+    const rec = updatedRecord as Purchase;
+    persist(() =>
+      supabase
+        .from("purchases")
+        .update(
+          toDb({
+            cardId: rec.cardId,
+            desc: rec.desc,
+            amount: rec.amount,
+            installments: rec.installments,
+            purchaseDate: rec.purchaseDate,
+            month: rec.month,
+            cycleMonth: rec.cycleMonth,
+            category: rec.category,
+            paidMonths: rec.paidMonths ?? {},
+            installmentOverrides: rec.installmentOverrides ?? {},
+          }),
+        )
+        .eq("id", purchaseId),
+    );
+  },
+  togglePurchaseRefund(purchaseId: string, invoiceMonth?: string) {
+    const p = state.data.purchases.find((x) => x.id === purchaseId);
+    if (!p) return;
+    if (!invoiceMonth) {
+      const refunded = !p.refunded;
+      actions.update("purchases", purchaseId, { refunded });
+      return;
+    }
+    const map: Record<string, boolean> = { ...(p.refundedInstallments ?? {}) };
+    if (map[invoiceMonth]) delete map[invoiceMonth];
+    else map[invoiceMonth] = true;
+    actions.update("purchases", purchaseId, { refundedInstallments: map });
+  },
   toggleBillPaid(billId: string, month: string) {
     const bill = state.data.bills.find((b) => b.id === billId);
     if (!bill) return;
@@ -561,7 +706,7 @@ export const actions = {
     persist(run);
   },
   moveToPaidBill(p: Purchase, month: string) {
-    const grossPart = p.recurring ? p.amount : Math.round((p.amount / p.installments) * 100) / 100;
+    const grossPart = p.recurring ? p.amount : purchaseInstallmentInInvoiceMonth(p, p.amount, month);
     const partAmount = Math.max(0, Math.round((grossPart - purchaseRefundInMonth(p, month)) * 100) / 100);
     const todaySP = new Intl.DateTimeFormat("en-CA", {
       timeZone: "America/Sao_Paulo",
@@ -573,7 +718,7 @@ export const actions = {
 
     const bill: Bill = {
       id: uid(),
-      desc: !p.recurring && p.installments > 1 ? `${p.desc} (${monthDiff(p.month, month) + 1}/${p.installments})` : p.desc,
+      desc: !p.recurring && p.installments > 1 ? `${p.desc} (${monthDiff(purchaseBaseInvoiceMonth(p), month) + 1}/${p.installments})` : p.desc,
       amount: partAmount,
       category: p.category || "Outros",
       due: todaySP,
@@ -598,11 +743,13 @@ export const actions = {
           const nextAmount = Math.max(0, Math.round((p.amount - grossPart) * 100) / 100);
           const nextRefunds = { ...(p.refundsByMonth ?? {}) };
           delete nextRefunds[month];
+          const nextMonth = addMonths(purchaseBaseInvoiceMonth(p), 1);
           return {
             ...x,
             amount: nextAmount,
             installments: remainingInstallments,
-            month: addMonths(p.month, 1),
+            month: nextMonth,
+            cycleMonth: nextMonth,
             refundsByMonth: nextRefunds,
           };
         });
@@ -618,9 +765,10 @@ export const actions = {
       const nextAmount = Math.max(0, Math.round((p.amount - grossPart) * 100) / 100);
       const nextRefunds = { ...(p.refundsByMonth ?? {}) };
       delete nextRefunds[month];
+      const nextMonth = addMonths(purchaseBaseInvoiceMonth(p), 1);
       return await supabase
         .from("purchases")
-        .update(toDb({ amount: nextAmount, installments: remainingInstallments, month: addMonths(p.month, 1), refundsByMonth: nextRefunds }))
+        .update(toDb({ amount: nextAmount, installments: remainingInstallments, month: nextMonth, cycleMonth: nextMonth, refundsByMonth: nextRefunds }))
         .eq("id", p.id);
     };
 
@@ -748,10 +896,12 @@ export function isPurchasePaid(p: Purchase, month: string): boolean {
   return Boolean(p.paidMonths?.[month]);
 }
 export function purchaseGrossInMonth(p: Purchase, month: string): number {
-  const diff = monthDiff(p.month, month);
-  if (diff < 0) return 0;
-  if (p.recurring) return p.amount;
-  return diff < p.installments ? p.amount / p.installments : 0;
+  if (p.refunded || isInstallmentRefunded(p, month)) return 0;
+  if (p.recurring) {
+    const start = purchaseBaseInvoiceMonth(p);
+    return monthDiff(start, month) >= 0 ? p.amount : 0;
+  }
+  return purchaseInstallmentInInvoiceMonth(p, p.amount, month);
 }
 export function purchaseRefundInMonth(p: Purchase, month: string): number {
   const gross = purchaseGrossInMonth(p, month);
@@ -827,7 +977,7 @@ export function invoice(d: Data, cardId: string | null, month: string) {
 }
 export function mealSpentInMonth(d: Data, cardId: string, month: string) {
   return d.purchases
-    .filter((p) => p.cardId === cardId && p.month === month)
+    .filter((p) => p.cardId === cardId && purchaseBaseInvoiceMonth(p) === month && !p.refunded && !isInstallmentRefunded(p, month))
     .reduce((s, p) => s + Math.max(0, Math.round((p.amount - purchaseRefundInMonth(p, month)) * 100) / 100), 0);
 }
 export function mealAvailableInMonth(
@@ -836,11 +986,11 @@ export function mealAvailableInMonth(
   month: string,
   includeAdjustment = true,
 ): { available: number; carryover: number; spent: number; budget: number } {
-  const baseRecharge = card.limit;
+  const baseRecharge = card.benefitLimit && card.benefitLimit > 0 ? card.benefitLimit : card.limit;
   const monthsToWalk = Array.from(new Set(
     d.purchases
-      .filter((p) => p.cardId === card.id && p.month < month)
-      .map((p) => p.month)
+      .filter((p) => p.cardId === card.id && purchaseBaseInvoiceMonth(p) < month)
+      .map((p) => purchaseBaseInvoiceMonth(p))
   )).sort();
 
   let carryover = 0;
@@ -865,21 +1015,23 @@ export function mealAvailableInMonth(
 export function usedLimit(d: Data, cardId: string, month: string) {
   const card = d.cards.find((c) => c.id === cardId);
   const grossUsed = d.purchases.filter((p) => p.cardId === cardId).reduce((s, p) => {
+    if (p.refunded) return s;
     if (p.recurring) {
-      if (isPurchasePaid(p, month)) return s;
+      if (isPurchasePaid(p, month) || isInstallmentRefunded(p, month)) return s;
       return s + Math.max(0, Math.round((p.amount - purchaseRefundInMonth(p, month)) * 100) / 100);
     }
+    const start = purchaseBaseInvoiceMonth(p);
     let t = 0;
     for (let i = 0; i < p.installments; i++) {
-      const instMonth = addMonths(p.month, i);
-      if (isPurchasePaid(p, instMonth)) continue;
+      const instMonth = addMonths(start, i);
+      if (isPurchasePaid(p, instMonth) || isInstallmentRefunded(p, instMonth)) continue;
       if (monthDiff(month, instMonth) >= 0) {
-        const part = p.amount / p.installments;
+        const part = purchaseInstallmentInInvoiceMonth(p, p.amount, instMonth);
         const ref = instMonth === month ? purchaseRefundInMonth(p, month) : 0;
         t += Math.max(0, part - ref);
       }
     }
-    return s + t;
+    return s + Math.min(t, purchaseRemainingLimitBrl(p, p.amount));
   }, 0);
 
   const invoiceRefund = card ? cardInvoiceRefundInMonth(card, month) : 0;
@@ -934,7 +1086,8 @@ export const toBrl = (v: number) => Math.round((state.currency === "EUR" ? v * s
 export const monthLabel = (m: string) => {
   const [y, mo] = m.split("-").map(Number);
   const formatted = new Date(y!, mo! - 1, 1).toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
-  return formatted.replace(/\s+De\s+/i, " de ");
+  return formatted.replace(/\s+De\s+/i, " de ").toLowerCase();
 };
 export const CATEGORIES = ["Moradia", "Alimentação", "Transporte", "Saúde", "Lazer", "Educação", "Assinaturas", "Empréstimo", "Outros"];
 export const INVESTMENT_KINDS = ["Caixinha", "Fundo", "Tesouro / CDB", "Reserva", "Outro"];
+export { hasCycleConfigured };

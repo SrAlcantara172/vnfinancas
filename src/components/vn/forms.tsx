@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { computePurchaseCyclePreview, validateDay1To31, validateInstallments, validatePositiveAmount } from "@/lib/card-cycle";
 import { actions, CATEGORIES, INVESTMENT_KINDS, toBrl, uid, useVn, type CardKind } from "@/lib/vn-store";
 import { Btn, Field, Modal } from "./ui";
 
@@ -85,6 +86,12 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
     }
   }
 
+  const selectedCard = data.cards.find((c) => c.id === (cardId || data.cards[0]?.id));
+  const purchasePreview =
+    kind === "purchase" && selectedCard
+      ? computePurchaseCyclePreview(selectedCard, dateVal || `${monthVal || month}-01`, monthVal || month)
+      : null;
+
   function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!kind) return;
@@ -99,9 +106,19 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
       setErrorMsg("Informe para quem é a transferência.");
       return;
     }
-    if (kind !== "card" && (!Number.isFinite(parsedAmount) || parsedAmount <= 0)) {
-      setErrorMsg("Informe um valor maior que zero.");
-      return;
+    if (kind !== "card") {
+      const errAmt = validatePositiveAmount(parsedAmount, "Valor");
+      if (errAmt) {
+        setErrorMsg(errAmt);
+        return;
+      }
+    }
+    if (kind === "bill" || kind === "transfer" || kind === "purchase") {
+      const errInst = validateInstallments(recurring ? 1 : installments);
+      if (errInst) {
+        setErrorMsg(errInst);
+        return;
+      }
     }
 
     if (kind === "income") {
@@ -138,20 +155,27 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
         discountsByMonth: {},
       });
     } else if (kind === "purchase") {
-      const selectedCard = cardId || data.cards[0]?.id;
-      if (!selectedCard) {
+      const chosenCard = data.cards.find((c) => c.id === (cardId || data.cards[0]?.id));
+      if (!chosenCard) {
         setErrorMsg("Cadastre um cartão antes de lançar uma compra.");
         return;
       }
+      const pDate = dateVal || todayIso();
+      const preview = computePurchaseCyclePreview(chosenCard, pDate, monthVal || month);
       actions.add("purchases", {
         id: uid(),
-        cardId: selectedCard,
+        cardId: chosenCard.id,
         desc: desc.trim(),
         amount: toBrl(parsedAmount),
         installments: recurring ? 1 : Math.min(120, Math.max(1, installments)),
-        month: monthVal || month,
+        month: preview.invoiceMonth,
+        purchaseDate: pDate,
+        cycleMonth: preview.invoiceMonth,
         category: category || "Outros",
         recurring,
+        refunded: false,
+        refundedInstallments: {},
+        installmentOverrides: {},
         paidMonths: {},
         refundsByMonth: {},
       });
@@ -159,14 +183,22 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
       const fd = new FormData(e.currentTarget);
       const kindCard = (String(fd.get("kindCard") || "credit") as CardKind) === "meal" ? "meal" : "credit";
       const last4 = String(fd.get("last4") || "").replace(/\D/g, "").slice(0, 4);
-      const closingDay = Math.min(31, Math.max(1, Number(fd.get("closingDay")) || 28));
-      const dueDay = Math.min(31, Math.max(1, Number(fd.get("dueDay")) || 10));
+      const closingDay = Number(fd.get("closingDay"));
+      const dueDay = Number(fd.get("dueDay"));
+      const errLim = validatePositiveAmount(parsedAmount, "Limite");
+      if (errLim) return setErrorMsg(errLim);
+      const errClose = validateDay1To31(closingDay, "Dia de fechamento");
+      if (errClose) return setErrorMsg(errClose);
+      const errDue = validateDay1To31(dueDay, "Dia de vencimento");
+      if (errDue) return setErrorMsg(errDue);
       actions.add("cards", {
         id: uid(),
         name: desc.trim(),
-        limit: toBrl(Math.max(0, parsedAmount || 0)),
+        limit: toBrl(parsedAmount),
+        benefitLimit: kindCard === "meal" ? toBrl(parsedAmount) : 0,
         dueDay,
         closingDay,
+        cycleConfigured: true,
         last4,
         kind: kindCard,
         paidInvoices: {},
@@ -256,11 +288,11 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
               <input
                 type="number"
                 step="0.01"
-                min="0"
+                min="0.01"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 className="vn-input tabular-nums"
-                required={kind !== "card"}
+                required
               />
             </Field>
             {(kind === "bill" || kind === "transfer" || kind === "purchase") && (
@@ -301,13 +333,29 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
             )}
           </div>
 
-          {(kind === "bill" || kind === "transfer") && (
-            <Field label="Vencimento">
+          {(kind === "bill" || kind === "transfer" || kind === "purchase") && (
+            <Field label={kind === "purchase" ? "Data da compra" : "Vencimento"}>
               <input type="date" value={dateVal} onChange={(e) => setDateVal(e.target.value)} className="vn-input" required />
             </Field>
           )}
 
-          {(kind === "income" || kind === "purchase" || kind === "investment") && (
+          {kind === "purchase" && purchasePreview && (
+            <div className="mb-3 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-[13px] text-slate-100">
+              Esta compra fecha em{" "}
+              <strong>
+                {String(purchasePreview.closingDay).padStart(2, "0")}/{purchasePreview.closingMonth.slice(5, 7)}
+              </strong>{" "}
+              e entra na fatura de <strong>{purchasePreview.invoiceLabel}</strong>, vencimento dia{" "}
+              <strong>{purchasePreview.dueDay}</strong>.
+              {purchasePreview.usesLegacyFallback && (
+                <span className="mt-0.5 block text-[12px] text-slate-300">
+                  Cartão sem fechamento configurado: mantendo mês atual até você preencher fechamento e vencimento.
+                </span>
+              )}
+            </div>
+          )}
+
+          {(kind === "income" || kind === "investment") && (
             <Field label="Mês">
               <input type="month" value={monthVal} onChange={(e) => setMonthVal(e.target.value)} className="vn-input" required />
             </Field>
@@ -325,10 +373,10 @@ export function EntryModal({ kind, onClose }: { kind: FormKind | null; onClose: 
                 <input name="last4" maxLength={4} className="vn-input" />
               </Field>
               <Field label="Fechamento">
-                <input name="closingDay" type="number" min={1} max={31} defaultValue={28} className="vn-input" />
+                <input name="closingDay" type="number" min={1} max={31} defaultValue={28} className="vn-input" required />
               </Field>
               <Field label="Vencimento">
-                <input name="dueDay" type="number" min={1} max={31} defaultValue={10} className="vn-input" />
+                <input name="dueDay" type="number" min={1} max={31} defaultValue={10} className="vn-input" required />
               </Field>
             </div>
           )}

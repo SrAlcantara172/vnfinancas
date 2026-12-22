@@ -1,21 +1,33 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Check, CreditCard, Plus, Search, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Check, CreditCard, Pencil, Plus, RotateCcw, Search, Trash2, Undo2 } from "lucide-react";
+import { useState, type FormEvent } from "react";
 import { MonthBar, Shell, useForm } from "@/components/vn/shell";
-import { Btn, CardBox, CardLimitBar, Empty } from "@/components/vn/ui";
+import { Btn, CardBox, CardLimitBar, Empty, Field, Modal } from "@/components/vn/ui";
+import {
+  computePurchaseCyclePreview,
+  hasCycleConfigured,
+  isInstallmentRefunded,
+  purchaseBaseInvoiceMonth,
+  purchaseInstallmentInInvoiceMonth,
+  validateDay1To31,
+  validateInstallments,
+  validatePositiveAmount,
+} from "@/lib/card-cycle";
 import {
   actions,
   brl,
   CATEGORIES,
-  installmentIn,
   invoice,
   isInvoicePaid,
   isMealCard,
   isPurchasePaid,
   mealAvailableInMonth,
   monthLabel,
+  toBrl,
   usedLimit,
   useVn,
+  type Card,
+  type Purchase,
 } from "@/lib/vn-store";
 
 export const Route = createFileRoute("/cartoes")({
@@ -24,19 +36,185 @@ export const Route = createFileRoute("/cartoes")({
 });
 
 function Page() {
-  const { data, month, hide } = useVn();
+  const { data, month, hide, currency, rate } = useVn();
   const f = useForm();
+  const sym = currency === "EUR" ? "€" : "R$";
+  const fromBrl = (v: number) => Number((currency === "EUR" ? v / rate : v).toFixed(2));
+  const sortedCategories = [...CATEGORIES].sort((a, b) => a.localeCompare(b, "pt-BR"));
+
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
-  const [sortBy, setSortBy] = useState<"due" | "amount_desc" | "desc">("due");
-  const sortedCategories = [...CATEGORIES].sort((a, b) => a.localeCompare(b, "pt-BR"));
+
+  const [editingCard, setEditingCard] = useState<Card | null>(null);
+  const [cardError, setCardError] = useState("");
+  const [pendingCycleApply, setPendingCycleApply] = useState<{
+    cardId: string;
+    patch: Partial<Card>;
+  } | null>(null);
+
+  const [editingPurchase, setEditingPurchase] = useState<Purchase | null>(null);
+  const [pCardId, setPCardId] = useState("");
+  const [pDesc, setPDesc] = useState("");
+  const [pAmount, setPAmount] = useState("");
+  const [pInstallments, setPInstallments] = useState("1");
+  const [pInstallmentValue, setPInstallmentValue] = useState("");
+  const [pDate, setPDate] = useState("");
+  const [pCategory, setPCategory] = useState("Outros");
+  const [pError, setPError] = useState("");
+  const [pendingPurchaseSave, setPendingPurchaseSave] = useState<{
+    purchaseId: string;
+    next: {
+      cardId: string;
+      desc: string;
+      amount: number;
+      installments: number;
+      purchaseDate: string;
+      category: string;
+      installmentAmountOverride?: number;
+      preservePaid?: boolean;
+    };
+  } | null>(null);
+
+  function openEditCard(card: Card) {
+    setCardError("");
+    setEditingCard(card);
+  }
+
+  function submitCardEdit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!editingCard) return;
+    const fd = new FormData(e.currentTarget);
+    const name = String(fd.get("name") || "").trim();
+    const limitVal = Number(fd.get("limit"));
+    const benefitLimitVal = Number(fd.get("benefitLimit") || 0);
+    const closingDay = Number(fd.get("closingDay"));
+    const dueDay = Number(fd.get("dueDay"));
+    const last4 = String(fd.get("last4") || "").replace(/\D/g, "").slice(0, 4);
+
+    if (!name) return setCardError("Informe o nome do cartão.");
+    const errLim = validatePositiveAmount(limitVal, "Limite total");
+    if (errLim) return setCardError(errLim);
+    const errClose = validateDay1To31(closingDay, "Dia de fechamento");
+    if (errClose) return setCardError(errClose);
+    const errDue = validateDay1To31(dueDay, "Dia de vencimento");
+    if (errDue) return setCardError(errDue);
+
+    const patch: Partial<Card> = {
+      name,
+      limit: toBrl(limitVal),
+      benefitLimit: toBrl(Math.max(0, benefitLimitVal)),
+      closingDay,
+      dueDay,
+      last4,
+    };
+
+    const wasConfigured = hasCycleConfigured(editingCard);
+    const hasLegacyPurchases = data.purchases.some((p) => p.cardId === editingCard.id);
+
+    if (!wasConfigured && hasLegacyPurchases) {
+      setPendingCycleApply({ cardId: editingCard.id, patch });
+      setEditingCard(null);
+      return;
+    }
+
+    actions.updateCardCycle(editingCard.id, patch, { recalculateExisting: false });
+    setEditingCard(null);
+  }
+
+  function openEditPurchase(p: Purchase) {
+    setPError("");
+    setEditingPurchase(p);
+    setPCardId(p.cardId);
+    setPDesc(p.desc);
+    const totalDisp = fromBrl(p.amount);
+    const count = Math.max(1, p.installments || 1);
+    setPAmount(String(totalDisp));
+    setPInstallments(String(count));
+    setPInstallmentValue(String(Number((totalDisp / count).toFixed(2))));
+    setPDate(p.purchaseDate ?? `${purchaseBaseInvoiceMonth(p)}-01`);
+    setPCategory(p.category || "Outros");
+  }
+
+  function handleTotalChange(nextTotalStr: string) {
+    setPAmount(nextTotalStr);
+    const total = Number(nextTotalStr);
+    const count = Math.max(1, Number(pInstallments) || 1);
+    if (Number.isFinite(total) && total > 0) {
+      setPInstallmentValue(String(Number((total / count).toFixed(2))));
+    }
+  }
+
+  function handleInstallmentsChange(nextCountStr: string) {
+    setPInstallments(nextCountStr);
+    const count = Math.max(1, Number(nextCountStr) || 1);
+    const total = Number(pAmount);
+    if (Number.isFinite(total) && total > 0) {
+      setPInstallmentValue(String(Number((total / count).toFixed(2))));
+    }
+  }
+
+  function handleInstallmentValueChange(nextInstValStr: string) {
+    setPInstallmentValue(nextInstValStr);
+    const instVal = Number(nextInstValStr);
+    const count = Math.max(1, Number(pInstallments) || 1);
+    if (Number.isFinite(instVal) && instVal > 0) {
+      setPAmount(String(Number((instVal * count).toFixed(2))));
+    }
+  }
+
+  function submitPurchaseEdit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!editingPurchase) return;
+    const count = Number(pInstallments);
+    const total = Number(pAmount);
+    const instOverride = Number(pInstallmentValue);
+
+    if (!pDesc.trim()) return setPError("Informe a descrição.");
+    const errInst = validateInstallments(count);
+    if (errInst) return setPError(errInst);
+    const errTotal = validatePositiveAmount(total, "Valor total");
+    if (errTotal) return setPError(errTotal);
+
+    const nextPayload = {
+      cardId: pCardId || editingPurchase.cardId,
+      desc: pDesc.trim(),
+      amount: toBrl(total),
+      installments: count,
+      purchaseDate: pDate || `${month}-01`,
+      category: pCategory,
+      installmentAmountOverride: Number.isFinite(instOverride) && instOverride > 0 ? toBrl(instOverride) : toBrl(total / count),
+      preservePaid: true,
+    };
+
+    const hadPaid = Object.values(editingPurchase.paidMonths ?? {}).some(Boolean);
+    const prevDate = editingPurchase.purchaseDate ?? `${purchaseBaseInvoiceMonth(editingPurchase)}-01`;
+    const changedTerms =
+      count !== editingPurchase.installments ||
+      Math.abs(toBrl(total) - editingPurchase.amount) > 0.01 ||
+      nextPayload.purchaseDate !== prevDate ||
+      nextPayload.cardId !== editingPurchase.cardId;
+
+    if (hadPaid && changedTerms) {
+      setPendingPurchaseSave({ purchaseId: editingPurchase.id, next: nextPayload });
+      setEditingPurchase(null);
+      return;
+    }
+
+    actions.updatePurchaseEditable(editingPurchase.id, nextPayload);
+    setEditingPurchase(null);
+  }
+
+  const previewCard = data.cards.find((c) => c.id === pCardId);
+  const editPreview = previewCard && editingPurchase
+    ? computePurchaseCyclePreview(previewCard, pDate || `${month}-01`, month)
+    : null;
 
   return (
     <>
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold">Cartões</h1>
-          <p className="text-[13.5px] text-slate-300">Faturas, limites e compras de {monthLabel(month)}.</p>
+          <p className="text-[13.5px] text-slate-300">Ciclos, limites e compras de {monthLabel(month)}.</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <MonthBar />
@@ -45,7 +223,7 @@ function Page() {
         </div>
       </div>
 
-      <div className="mb-4 grid gap-3 rounded-2xl border border-border bg-card/60 p-3 sm:grid-cols-3">
+      <div className="mb-4 grid gap-3 rounded-2xl border border-border bg-card/60 p-3 sm:grid-cols-2">
         <label className="relative block">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar compra..." className="vn-input pl-9" />
@@ -53,11 +231,6 @@ function Page() {
         <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="vn-input">
           <option value="all">Todas as categorias</option>
           {sortedCategories.map((c) => <option key={c} value={c}>{c}</option>)}
-        </select>
-        <select value={sortBy} onChange={(e) => setSortBy(e.target.value as "due" | "amount_desc" | "desc")} className="vn-input">
-          <option value="due">Ordenar: vencimento/mês</option>
-          <option value="amount_desc">Ordenar: maior valor</option>
-          <option value="desc">Ordenar: A–Z</option>
         </select>
       </div>
 
@@ -73,46 +246,51 @@ function Page() {
             const paid = isInvoicePaid(c, month, data);
             const mealInfo = mealAvailableInMonth(data, c, month);
 
-            const purchases = data.purchases
-              .filter((p) => p.cardId === c.id && installmentIn(p, month) > 0)
-              .filter((p) => {
-                const q = search.trim().toLowerCase();
-                if (q && !p.desc.toLowerCase().includes(q) && !p.category.toLowerCase().includes(q)) return false;
-                if (categoryFilter !== "all" && p.category !== categoryFilter) return false;
-                return true;
-              })
-              .sort((a, b) => {
-                if (sortBy === "amount_desc") return installmentIn(b, month) - installmentIn(a, month);
-                if (sortBy === "desc") return a.desc.localeCompare(b.desc, "pt-BR");
-                return a.month.localeCompare(b.month) || a.desc.localeCompare(b.desc, "pt-BR");
-              });
+            const purchases = data.purchases.filter((p) => {
+              if (p.cardId !== c.id) return false;
+              const q = search.trim().toLowerCase();
+              if (q && !p.desc.toLowerCase().includes(q) && !p.category.toLowerCase().includes(q)) return false;
+              if (categoryFilter !== "all" && p.category !== categoryFilter) return false;
+              const activeVal = purchaseInstallmentInInvoiceMonth(p, p.amount, month);
+              const isRefundedHere = isInstallmentRefunded(p, month);
+              const isOriginCycle = purchaseBaseInvoiceMonth(p) === month;
+              return activeVal > 0 || (isRefundedHere && isOriginCycle);
+            });
 
             return (
               <CardBox
                 key={c.id}
                 title={c.name}
-                sub={meal ? "Vale-refeição" : `Vencimento dia ${c.dueDay} · Fechamento dia ${c.closingDay}`}
+                sub={
+                  meal
+                    ? `Benefício/Refeição · Limite: ${brl(c.benefitLimit ?? c.limit, hide)}`
+                    : `Fechamento dia ${c.closingDay} · Vencimento dia ${c.dueDay}${hasCycleConfigured(c) ? "" : " (sem ciclo definido)"}`
+                }
                 icon={<CreditCard className="h-4 w-4" />}
                 action={
-                  !meal && (
-                    <button
-                      type="button"
-                      title="Marca a fatura do mês inteiro como paga"
-                      onClick={() => actions.toggleInvoicePaid(c.id, month)}
-                      className={`min-h-9 rounded-full px-3 py-1 text-[12px] font-medium ${
-                        paid ? "bg-success/15 text-success" : "bg-muted text-slate-200 hover:bg-accent"
-                      }`}
-                    >
-                      {paid ? "Fatura paga" : "Marcar fatura paga"}
-                    </button>
-                  )
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Btn variant="ghost" onClick={() => openEditCard(c)}>
+                      <Pencil className="h-3.5 w-3.5" />Editar cartão
+                    </Btn>
+                    {!meal && (
+                      <button
+                        type="button"
+                        onClick={() => actions.toggleInvoicePaid(c.id, month)}
+                        className={`min-h-9 rounded-full px-3 py-1 text-[12px] font-medium ${
+                          paid ? "bg-success/15 text-success" : "bg-muted text-slate-200 hover:bg-accent"
+                        }`}
+                      >
+                        {paid ? "Fatura paga" : "Marcar fatura paga"}
+                      </button>
+                    )}
+                  </div>
                 }
               >
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[13px] text-slate-300">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[13px] text-slate-300">
                   {meal ? (
                     <span>Disponível: <strong className="tabular-nums text-success">{brl(mealInfo.available, hide)}</strong></span>
                   ) : (
-                    <span>Fatura atual: <strong className="tabular-nums text-warning">{brl(inv, hide)}</strong></span>
+                    <span>Fatura do ciclo: <strong className="tabular-nums text-warning">{brl(inv, hide)}</strong></span>
                   )}
                   <button
                     type="button"
@@ -124,38 +302,88 @@ function Page() {
                 </div>
 
                 {!meal && c.limit > 0 && (
-                  <CardLimitBar
-                    usedLabel={brl(used, hide)}
-                    limitLabel={brl(c.limit, hide)}
-                    pct={pct}
-                  />
+                  <CardLimitBar usedLabel={brl(used, hide)} limitLabel={brl(c.limit, hide)} pct={pct} />
                 )}
 
                 {purchases.length === 0 ? (
-                  <div className="mt-3"><Empty>Nenhuma compra neste filtro.</Empty></div>
+                  <div className="mt-3"><Empty>Nenhuma compra neste ciclo/filtro.</Empty></div>
                 ) : (
                   <ul className="mt-3 divide-y divide-border">
                     {purchases.map((p) => {
+                      const refundedFull = Boolean(p.refunded);
+                      const refundedInst = isInstallmentRefunded(p, month);
+                      const isEstornada = refundedFull || refundedInst;
                       const checked = isPurchasePaid(p, month);
+                      const instValue = purchaseInstallmentInInvoiceMonth(p, p.amount, month);
+
                       return (
-                        <li key={p.id} className={`flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm ${checked ? "opacity-75" : ""}`}>
+                        <li
+                          key={p.id}
+                          className={`flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm ${isEstornada ? "opacity-70" : checked ? "opacity-80" : ""}`}
+                        >
                           <div>
-                            <p className="font-medium text-foreground">{p.desc}</p>
-                            <p className="text-[13px] text-slate-300">{p.category} · ref. {p.month}</p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="font-medium text-foreground">{p.desc}</p>
+                              {isEstornada && (
+                                <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[12px] font-medium text-amber-300">
+                                  Estornada
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[13px] text-slate-300">
+                              {p.category}
+                              {p.purchaseDate ? ` · compra ${p.purchaseDate}` : ""}
+                              {" · "}
+                              {p.installments > 1 ? `${p.installments}x · total ${brl(p.amount, hide)}` : "à vista"}
+                            </p>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span className="tabular-nums font-medium">{brl(installmentIn(p, month), hide)}</span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="tabular-nums mr-1 font-medium">
+                              {brl(isEstornada ? p.amount / Math.max(1, p.installments) : instValue, hide)}
+                            </span>
+                            {!isEstornada && (
+                              <button
+                                type="button"
+                                onClick={() => actions.togglePurchasePaid(p.id, month)}
+                                className={`min-h-9 rounded-full px-2.5 py-1 text-[12px] font-medium ${
+                                  checked ? "bg-success/15 text-success" : "bg-muted text-slate-200 hover:bg-accent"
+                                }`}
+                              >
+                                {checked ? <span className="inline-flex items-center gap-1"><Check className="h-3.5 w-3.5" />Conferida</span> : "Conferir"}
+                              </button>
+                            )}
                             <button
                               type="button"
-                              title="Confere apenas esta compra (não quita a fatura inteira)"
-                              onClick={() => actions.togglePurchasePaid(p.id, month)}
-                              className={`min-h-9 rounded-full px-2.5 py-1 text-[12px] font-medium ${
-                                checked ? "bg-success/15 text-success" : "bg-muted text-slate-200 hover:bg-accent"
-                              }`}
+                              title="Editar compra e parcelas"
+                              aria-label="Editar compra e parcelas"
+                              onClick={() => openEditPurchase(p)}
+                              className="grid h-9 w-9 place-items-center rounded text-slate-300 hover:bg-accent"
                             >
-                              {checked ? <span className="inline-flex items-center gap-1"><Check className="h-3.5 w-3.5" />Conferida</span> : "Conferir"}
+                              <Pencil className="h-4 w-4" />
                             </button>
-                            <button type="button" aria-label="Excluir compra" onClick={() => actions.remove("purchases", p.id)} className="grid h-9 w-9 place-items-center rounded text-slate-300 hover:text-destructive">
+                            {isEstornada ? (
+                              <button
+                                type="button"
+                                onClick={() => actions.togglePurchaseRefund(p.id, refundedFull ? undefined : month)}
+                                className="inline-flex min-h-9 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[12px] text-slate-200 hover:bg-accent"
+                              >
+                                <Undo2 className="h-3.5 w-3.5" />Desfazer estorno
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => actions.togglePurchaseRefund(p.id, p.installments > 1 ? month : undefined)}
+                                className="inline-flex min-h-9 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[12px] text-amber-300 hover:bg-accent"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />Estornar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              aria-label="Excluir compra"
+                              onClick={() => actions.remove("purchases", p.id)}
+                              className="grid h-9 w-9 place-items-center rounded text-slate-300 hover:text-destructive"
+                            >
                               <Trash2 className="h-4 w-4" />
                             </button>
                           </div>
@@ -169,6 +397,179 @@ function Page() {
           })}
         </div>
       )}
+
+      {/* Modal Editar Cartão */}
+      <Modal open={!!editingCard} onClose={() => setEditingCard(null)} title="Editar cartão">
+        {editingCard && (
+          <form onSubmit={submitCardEdit}>
+            {cardError && (
+              <div className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">
+                {cardError}
+              </div>
+            )}
+            <Field label="Nome do cartão">
+              <input name="name" defaultValue={editingCard.name} className="vn-input" required />
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label={`Limite total (${sym})`}>
+                <input name="limit" type="number" step="0.01" min="0.01" defaultValue={fromBrl(editingCard.limit)} className="vn-input" required />
+              </Field>
+              <Field label={`Limite refeição/benefício (${sym})`}>
+                <input name="benefitLimit" type="number" step="0.01" min="0" defaultValue={fromBrl(editingCard.benefitLimit ?? 0)} className="vn-input" />
+              </Field>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <Field label="Fechamento (1–31)">
+                <input name="closingDay" type="number" min={1} max={31} defaultValue={editingCard.closingDay || 28} className="vn-input" required />
+              </Field>
+              <Field label="Vencimento (1–31)">
+                <input name="dueDay" type="number" min={1} max={31} defaultValue={editingCard.dueDay || 10} className="vn-input" required />
+              </Field>
+              <Field label="Final">
+                <input name="last4" maxLength={4} defaultValue={editingCard.last4 ?? ""} className="vn-input" />
+              </Field>
+            </div>
+            <div className="flex gap-2">
+              <Btn type="button" variant="ghost" onClick={() => setEditingCard(null)} className="flex-1">Cancelar</Btn>
+              <Btn type="submit" className="flex-1">Salvar cartão</Btn>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Confirmação de recálculo para compras antigas sem fechamento */}
+      <Modal
+        open={!!pendingCycleApply}
+        onClose={() => setPendingCycleApply(null)}
+        title="Aplicar fechamento e vencimento"
+      >
+        {pendingCycleApply && (
+          <div className="space-y-4 text-sm">
+            <p className="text-slate-200">
+              Este cartão tinha compras anteriores sem fechamento definido. Deseja recalcular as faturas existentes ou aplicar só daqui para frente?
+            </p>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Btn
+                type="button"
+                variant="ghost"
+                className="flex-1"
+                onClick={() => {
+                  actions.updateCardCycle(pendingCycleApply.cardId, pendingCycleApply.patch, { recalculateExisting: false });
+                  setPendingCycleApply(null);
+                }}
+              >
+                Só daqui para frente
+              </Btn>
+              <Btn
+                type="button"
+                className="flex-1"
+                onClick={() => {
+                  actions.updateCardCycle(pendingCycleApply.cardId, pendingCycleApply.patch, { recalculateExisting: true });
+                  setPendingCycleApply(null);
+                }}
+              >
+                Recalcular faturas existentes
+              </Btn>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal Editar Compra / Parcelas */}
+      <Modal open={!!editingPurchase} onClose={() => setEditingPurchase(null)} title="Editar compra e parcelas">
+        {editingPurchase && (
+          <form onSubmit={submitPurchaseEdit}>
+            {pError && (
+              <div className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">
+                {pError}
+              </div>
+            )}
+            <Field label="Descrição">
+              <input value={pDesc} onChange={(e) => setPDesc(e.target.value)} className="vn-input" required />
+            </Field>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="Cartão">
+                <select value={pCardId} onChange={(e) => setPCardId(e.target.value)} className="vn-input">
+                  {data.cards.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </Field>
+              <Field label="Categoria">
+                <select value={pCategory} onChange={(e) => setPCategory(e.target.value)} className="vn-input">
+                  {sortedCategories.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </Field>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <Field label={`Total (${sym})`}>
+                <input type="number" step="0.01" min="0.01" value={pAmount} onChange={(e) => handleTotalChange(e.target.value)} className="vn-input" required />
+              </Field>
+              <Field label="Parcelas">
+                <input type="number" min={1} max={120} value={pInstallments} onChange={(e) => handleInstallmentsChange(e.target.value)} className="vn-input" required />
+              </Field>
+              <Field label={`Parcela (${sym})`}>
+                <input type="number" step="0.01" min="0.01" value={pInstallmentValue} onChange={(e) => handleInstallmentValueChange(e.target.value)} className="vn-input" required />
+              </Field>
+            </div>
+            <Field label="Data da compra">
+              <input type="date" value={pDate} onChange={(e) => setPDate(e.target.value)} className="vn-input" required />
+            </Field>
+            {editPreview && (
+              <div className="mb-4 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-[13px] text-slate-100">
+                Esta compra fecha em{" "}
+                <strong>
+                  {String(editPreview.closingDay).padStart(2, "0")}/{editPreview.closingMonth.slice(5, 7)}
+                </strong>{" "}
+                e entra na fatura de <strong>{editPreview.invoiceLabel}</strong>, vencimento dia{" "}
+                <strong>{editPreview.dueDay}</strong>.
+              </div>
+            )}
+            <div className="flex gap-2">
+              <Btn type="button" variant="ghost" onClick={() => setEditingPurchase(null)} className="flex-1">Cancelar</Btn>
+              <Btn type="submit" className="flex-1">Salvar compra</Btn>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Confirmação ao alterar compra que já tem parcelas pagas/conferidas */}
+      <Modal open={!!pendingPurchaseSave} onClose={() => setPendingPurchaseSave(null)} title="Parcelas já conferidas">
+        {pendingPurchaseSave && (
+          <div className="space-y-4 text-sm">
+            <p className="text-slate-200">
+              Esta compra possui parcelas pagas/conferidas. Deseja recalcular mantendo o histórico conferido ou zerar as marcações?
+            </p>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Btn
+                type="button"
+                variant="ghost"
+                className="flex-1"
+                onClick={() => {
+                  actions.updatePurchaseEditable(pendingPurchaseSave.purchaseId, {
+                    ...pendingPurchaseSave.next,
+                    preservePaid: false,
+                  });
+                  setPendingPurchaseSave(null);
+                }}
+              >
+                Recalcular e limpar conferidas
+              </Btn>
+              <Btn
+                type="button"
+                className="flex-1"
+                onClick={() => {
+                  actions.updatePurchaseEditable(pendingPurchaseSave.purchaseId, {
+                    ...pendingPurchaseSave.next,
+                    preservePaid: true,
+                  });
+                  setPendingPurchaseSave(null);
+                }}
+              >
+                Manter conferidas
+              </Btn>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {f.modal}
     </>
