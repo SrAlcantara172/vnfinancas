@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
 import { z } from "zod";
 import { auth, useVn } from "@/lib/vn-store";
-import { Logo } from "@/components/vn/shell";
+import { Logo } from "@/components/vn/ui";
 import { Btn, Field } from "@/components/vn/ui";
 
 export const Route = createFileRoute("/login")({
