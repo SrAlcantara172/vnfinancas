@@ -13,9 +13,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
-  CategoryBarsCard,
+  CategoryBreakdownCard,
   categoryColor,
-  WhereMoneyWentDonutCard,
   type CategoryBreakdownItem,
 } from "@/components/vn/dashboard-charts";
 import { MonthBar, Shell, useForm } from "@/components/vn/shell";
@@ -208,6 +207,7 @@ function Dashboard() {
   const mealCards = data.cards.filter((c) => c.kind === "meal");
   const totalLimit = creditCards.reduce((acc, c) => acc + c.limit, 0);
   const totalUsed = creditCards.reduce((acc, c) => acc + usedLimit(data, c.id, month), 0);
+  const totalRemainingLimit = Math.max(0, totalLimit - totalUsed);
   const limitPct = totalLimit > 0 ? Math.round((totalUsed / totalLimit) * 100) : 0;
 
   const visibleBills = selectedCategory ? bills.filter((b) => b.category === selectedCategory) : bills;
@@ -346,7 +346,7 @@ function Dashboard() {
         <div className="min-w-0">
           <h1 className="truncate text-2xl font-semibold tracking-tight">Visão geral</h1>
           <p className="text-[13.5px] text-slate-300">
-            Resumo de {monthLabel(month)} · Contagem desde {monthLabel(carry.startMonth)} ·{" "}
+            {monthLabel(month)} · Desde {monthLabel(carry.startMonth)} ·{" "}
             <span className="tabular-nums text-slate-200">
               € 1 = {rate.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BRL
             </span>
@@ -355,16 +355,15 @@ function Dashboard() {
             </span>
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <MonthBar />
-          <Btn onClick={() => f.open("bill")}>
+          <Btn variant="secondary" onClick={() => f.open("bill")}>
             <Plus className="h-4 w-4" />
-            Nova conta
+            Novo lançamento
           </Btn>
         </div>
       </div>
 
-      {/* 1. Topo em uma linha com botão discreto junto ao KPI */}
       <section className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <div className="relative">
           <Kpi
@@ -385,9 +384,8 @@ function Dashboard() {
           <button
             type="button"
             onClick={openCarryModal}
-            title="Ajustar saldo anterior"
             aria-label="Ajustar saldo anterior"
-            className="absolute right-3 top-3 inline-flex h-7 items-center gap-1 rounded-md border border-border/70 bg-muted/70 px-2 text-[11px] text-slate-300 hover:bg-accent hover:text-foreground"
+            className="absolute right-3 top-3 inline-flex min-h-8 items-center gap-1 rounded-lg border border-border/70 bg-muted/80 px-2 text-[11px] text-slate-300 hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             <SlidersHorizontal className="h-3 w-3" />
             Ajustar
@@ -397,6 +395,7 @@ function Dashboard() {
           label="Rendas"
           value={money(s.income)}
           hint={`${incomes.length} ${incomes.length === 1 ? "fonte ativa" : "fontes ativas"}`}
+          tone="ok"
           icon={<Wallet className="h-4 w-4" />}
         />
         <Kpi
@@ -421,33 +420,19 @@ function Dashboard() {
         />
       </section>
 
-      {/* 2. Fileira de gráficos alinhada (mesma altura) */}
-      <section aria-label="Gráficos" className="mb-5 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
-        <CategoryBarsCard
-          items={categoryItems}
-          reconciledTotal={reconciledExpenses}
-          scopeLabel={SCOPE_LABEL}
-          selectedCategory={selectedCategory}
-          onSelectCategory={setSelectedCategory}
-          hide={hide}
-          currency={currency}
-          rate={rate}
-        />
-        <WhereMoneyWentDonutCard
-          items={categoryItems}
-          reconciledTotal={reconciledExpenses}
-          scopeLabel={SCOPE_LABEL}
-          selectedCategory={selectedCategory}
-          onSelectCategory={setSelectedCategory}
-          hide={hide}
-          currency={currency}
-          rate={rate}
-        />
-      </section>
-
-      {/* 3. Colunas equilibradas: Contas + Cartões | Transferências + Rendas */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="space-y-4">
+          <CategoryBreakdownCard
+            items={categoryItems}
+            reconciledTotal={reconciledExpenses}
+            scopeLabel={SCOPE_LABEL}
+            selectedCategory={selectedCategory}
+            onSelectCategory={setSelectedCategory}
+            hide={hide}
+            currency={currency}
+            rate={rate}
+          />
+
           <CardBox
             title="Contas"
             sub={
@@ -457,7 +442,7 @@ function Dashboard() {
             }
             icon={<Receipt className="h-4 w-4" />}
             action={
-              <Link to="/contas" className="inline-flex min-h-10 items-center px-2 text-[13px] text-primary hover:underline">
+              <Link to="/contas" className="inline-flex min-h-11 items-center px-2.5 text-[13px] text-primary hover:underline">
                 Ver todas
               </Link>
             }
@@ -469,7 +454,7 @@ function Dashboard() {
                 action={
                   selectedCategory ? (
                     <Btn variant="ghost" onClick={() => setSelectedCategory(null)}>
-                      Limpar filtro
+                      Limpar filtros
                     </Btn>
                   ) : (
                     <Btn variant="ghost" onClick={() => f.open("bill")}>
@@ -478,10 +463,10 @@ function Dashboard() {
                   )
                 }
               >
-                {selectedCategory ? "Troque ou limpe a categoria selecionada." : "Contas e assinaturas aparecem aqui."}
+                {selectedCategory ? "Ajuste ou limpe o filtro ativo." : "Contas e assinaturas aparecem aqui."}
               </Empty>
             ) : (
-              <ul className="divide-y divide-border">
+              <ul className="divide-y divide-border/70">
                 {visibleBills.slice(0, 6).map((b) => {
                   const paid = isBillPaid(b, month);
                   const discount = billDiscountInMonth(b, month);
@@ -495,10 +480,12 @@ function Dashboard() {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span
-                            className="h-2 w-2 shrink-0 rounded-full"
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
                             style={{ backgroundColor: categoryColor(b.category) }}
                           />
-                          <p className="truncate font-medium">{b.desc}</p>
+                          <p title={b.desc} className="truncate font-medium">
+                            {b.desc}
+                          </p>
                           {paid && <PaidBadge label="Pago" />}
                         </div>
                         <p className="truncate text-[12px] text-slate-400">
@@ -518,8 +505,8 @@ function Dashboard() {
                           type="button"
                           onClick={() => actions.toggleBillPaid(b.id, month)}
                           aria-label={paid ? `Desmarcar ${b.desc}` : `Marcar ${b.desc} como paga`}
-                          className={`grid h-10 w-10 place-items-center rounded-xl border ${
-                            paid ? "border-success/40 bg-success/15 text-success" : "border-border text-slate-300 hover:bg-accent"
+                          className={`grid h-11 w-11 place-items-center rounded-xl border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                            paid ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300" : "border-border text-slate-300 hover:bg-accent"
                           }`}
                         >
                           <Check className="h-4 w-4" />
@@ -543,10 +530,12 @@ function Dashboard() {
               </ul>
             )}
           </CardBox>
+        </div>
 
+        <div className="space-y-4">
           <CardBox
             title="Cartões"
-            sub={totalLimit > 0 ? `Crédito usado: ${money(totalUsed)} de ${money(totalLimit)}` : "Não conta metas, reserva e benefício"}
+            sub={totalLimit > 0 ? `Limite total ${money(totalLimit)} · Sem metas, reserva e benefício` : "Sem cartões cadastrados"}
             icon={<CreditCard className="h-4 w-4" />}
             action={
               <div className="flex items-center gap-1">
@@ -554,13 +543,13 @@ function Dashboard() {
                   <button
                     type="button"
                     onClick={() => setShowAllCards((v) => !v)}
-                    className="inline-flex min-h-10 items-center px-2 text-[13px] text-slate-300 hover:text-foreground"
+                    className="inline-flex min-h-11 items-center px-2.5 text-[13px] text-slate-300 hover:text-foreground"
                   >
-                    {showAllCards ? "Recolher" : "Ver todos"}
+                    {showAllCards ? "Recolher" : "Ver todas"}
                   </button>
                 )}
-                <Link to="/cartoes" className="inline-flex min-h-10 items-center px-2 text-[13px] text-primary hover:underline">
-                  Ver todas
+                <Link to="/cartoes" className="inline-flex min-h-11 items-center px-2.5 text-[13px] text-primary hover:underline">
+                  Gerenciar
                 </Link>
               </div>
             }
@@ -581,7 +570,12 @@ function Dashboard() {
               <div className="space-y-3">
                 {creditCards.length > 0 && (
                   <>
-                    <CardLimitBar usedLabel={money(totalUsed)} limitLabel={money(totalLimit)} pct={limitPct} />
+                    <CardLimitBar
+                      usedLabel={money(totalUsed)}
+                      limitLabel={money(totalLimit)}
+                      remainingLabel={money(totalRemainingLimit)}
+                      pct={limitPct}
+                    />
                     <div className="space-y-2.5">
                       {visibleCreditCards.map((c) => {
                         const inv = invoice(data, c.id, month);
@@ -598,23 +592,24 @@ function Dashboard() {
 
                         return (
                           <div key={c.id} className="rounded-xl border border-border/80 bg-muted/40 p-3">
-                            <div className="flex items-center justify-between gap-2 text-sm font-medium">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium">
                               <div className="flex min-w-0 items-center gap-2">
-                                <span className="truncate">{c.name}</span>
-                                {paid && <PaidBadge label="Paga" />}
+                                <span title={c.name} className="truncate">
+                                  {c.name}
+                                </span>
+                                {paid && <PaidBadge label="Fatura paga" />}
                               </div>
                               <div className="flex shrink-0 items-center gap-1.5">
-                                <span className="tabular-nums font-semibold text-warning">{money(inv)}</span>
+                                <span className="tabular-nums font-semibold text-foreground">{money(inv)}</span>
                                 {cardPurchases.length > 0 && (
                                   <button
                                     type="button"
                                     onClick={() =>
                                       setExpandedCards((prev) => ({ ...prev, [c.id]: !prev[c.id] }))
                                     }
-                                    aria-label={isExpanded ? `Ocultar compras de ${c.name}` : `Ver compras de ${c.name}`}
-                                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-border/70 px-2 text-[11.5px] text-slate-300 hover:bg-accent"
+                                    className="inline-flex min-h-11 items-center gap-1 rounded-xl border border-border/70 px-2.5 text-xs text-slate-200 hover:bg-accent"
                                   >
-                                    <span>{cardPurchases.length}</span>
+                                    <span>Ver compras ({cardPurchases.length})</span>
                                     {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                                   </button>
                                 )}
@@ -643,16 +638,16 @@ function Dashboard() {
                                       <button
                                         type="button"
                                         onClick={() => actions.togglePurchasePaid(p.id, month)}
-                                        className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-1 text-left hover:bg-accent/60"
+                                        className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left hover:bg-accent/60"
                                       >
                                         <span
                                           className={`grid h-5 w-5 shrink-0 place-items-center rounded border ${
-                                            checked ? "border-success bg-success/20 text-success" : "border-border text-transparent"
+                                            checked ? "border-emerald-500 bg-emerald-500/20 text-emerald-300" : "border-border text-transparent"
                                           }`}
                                         >
                                           <Check className="h-3 w-3" />
                                         </span>
-                                        <span className="truncate text-slate-200">
+                                        <span title={p.desc} className="truncate text-slate-200">
                                           {p.desc}
                                           {p.recurring ? " (mensal)" : p.installments > 1 ? ` (${instNum}/${p.installments})` : ""}
                                         </span>
@@ -684,7 +679,7 @@ function Dashboard() {
                     {mealCards.map((c) => {
                       const { available, spent, budget } = mealAvailableInMonth(data, c, month);
                       const pctMeal = budget > 0 ? Math.min(100, Math.round((spent / budget) * 100)) : 0;
-                      const over90 = budget > 0 && spent / budget > 0.9;
+                      const remMeal = Math.max(0, budget - spent);
                       return (
                         <div key={c.id} className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3">
                           <div className="mb-1 flex items-center justify-between gap-2 text-sm font-medium">
@@ -694,16 +689,16 @@ function Dashboard() {
                             </span>
                           </div>
                           <p className="text-xs text-slate-200">
-                            Saldo <strong className="tabular-nums text-success">{money(available)}</strong> · Gasto{" "}
-                            <strong className="tabular-nums text-warning">{money(spent)}</strong>
+                            Saldo <strong className="tabular-nums text-emerald-300">{money(available)}</strong> · Gasto{" "}
+                            <strong className="tabular-nums">{money(spent)}</strong>
                           </p>
                           <div className="mt-2">
-                            <CardLimitBar usedLabel={money(spent)} limitLabel={money(budget)} pct={pctMeal} />
-                            {over90 && (
-                              <p className="mt-1 text-[11px] font-medium text-destructive">
-                                Alerta: acima de 90% da recarga + saldo.
-                              </p>
-                            )}
+                            <CardLimitBar
+                              usedLabel={money(spent)}
+                              limitLabel={money(budget)}
+                              remainingLabel={money(remMeal)}
+                              pct={pctMeal}
+                            />
                           </div>
                         </div>
                       );
@@ -713,9 +708,7 @@ function Dashboard() {
               </div>
             )}
           </CardBox>
-        </div>
 
-        <div className="space-y-4">
           <CardBox
             title="Transferências"
             sub={
@@ -730,7 +723,7 @@ function Dashboard() {
               <button
                 type="button"
                 onClick={() => f.open("transfer")}
-                className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-[13px] text-primary hover:bg-accent"
+                className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2.5 text-[13px] text-primary hover:bg-accent"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Registrar
@@ -744,7 +737,7 @@ function Dashboard() {
                 action={
                   selectedCategory ? (
                     <Btn variant="ghost" onClick={() => setSelectedCategory(null)}>
-                      Limpar filtro
+                      Limpar filtros
                     </Btn>
                   ) : (
                     <Btn variant="ghost" onClick={() => f.open("transfer")}>
@@ -756,7 +749,7 @@ function Dashboard() {
                 Envios para pessoas aparecem aqui.
               </Empty>
             ) : (
-              <ul className="divide-y divide-border">
+              <ul className="divide-y divide-border/70">
                 {visibleTransfers.slice(0, 6).map((t) => {
                   const done = isTransferDone(t, month);
                   const discount = transferDiscountInMonth(t, month);
@@ -767,7 +760,9 @@ function Dashboard() {
                     <li key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <p className="truncate font-medium">{t.person}</p>
+                          <p title={t.person} className="truncate font-medium">
+                            {t.person}
+                          </p>
                           {done && <PaidBadge label="Enviada" />}
                         </div>
                         <p className="truncate text-[12px] text-slate-400">
@@ -782,8 +777,8 @@ function Dashboard() {
                           type="button"
                           onClick={() => actions.toggleTransferDone(t.id, month)}
                           aria-label={done ? `Desmarcar ${t.person}` : `Marcar ${t.person} como enviada`}
-                          className={`grid h-10 w-10 place-items-center rounded-xl border ${
-                            done ? "border-success/40 bg-success/15 text-success" : "border-border text-slate-300 hover:bg-accent"
+                          className={`grid h-11 w-11 place-items-center rounded-xl border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                            done ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300" : "border-border text-slate-300 hover:bg-accent"
                           }`}
                         >
                           <Check className="h-4 w-4" />
@@ -816,7 +811,7 @@ function Dashboard() {
               <button
                 type="button"
                 onClick={() => f.open("income")}
-                className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-[13px] text-primary hover:bg-accent"
+                className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2.5 text-[13px] text-primary hover:bg-accent"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Adicionar
@@ -836,16 +831,20 @@ function Dashboard() {
                 Cadastre sua entrada para acompanhar o saldo.
               </Empty>
             ) : (
-              <ul className="divide-y divide-border">
+              <ul className="divide-y divide-border/70">
                 {incomes.map((i) => (
                   <li key={i.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
                     <div className="min-w-0">
-                      <p className="truncate font-medium">{i.desc}</p>
+                      <p title={i.desc} className="truncate font-medium">
+                        {i.desc}
+                      </p>
                       <p className="text-[12px] text-slate-400">
                         {isRecurringIncome(i) ? "Recorrente (mensal)" : `Referente a ${monthLabel(i.month)}`}
                       </p>
                     </div>
-                    <span className="tabular-nums shrink-0 font-semibold text-foreground">{money(i.amount)}</span>
+                    <span className="tabular-nums shrink-0 font-semibold text-emerald-300">
+                      {money(i.amount)}
+                    </span>
                   </li>
                 ))}
               </ul>
