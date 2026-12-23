@@ -1,9 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Copy, Eye, EyeOff, RefreshCw } from "lucide-react";
 import { Shell } from "@/components/vn/shell";
-import { Btn, CardBox, Empty } from "@/components/vn/ui";
+import { Btn, CardBox, Empty, Field } from "@/components/vn/ui";
+import { loadBalanceAnchor, saveBalanceAnchor } from "@/lib/balance-config";
+import { formatMoney } from "@/lib/format-and-carry";
 import { supabase, WEBHOOK_URL } from "@/lib/supabase";
+import { monthLabel, useVn } from "@/lib/vn-store";
 
 export const Route = createFileRoute("/integracao")({
   head: () => ({
@@ -33,6 +36,66 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   unparsed: { label: "Não reconhecido", cls: "bg-warning/15 text-warning" },
   error: { label: "Erro", cls: "bg-destructive/15 text-destructive" },
 };
+
+function BalanceAnchorCard() {
+  const { data, month, hide, currency, rate } = useVn();
+  const incomeMonths = data.incomes.map((i) => i.month).filter((m): m is string => Boolean(m));
+  const initial = loadBalanceAnchor(incomeMonths, month);
+
+  const [startMonth, setStartMonth] = useState(initial.startMonth);
+  const [openingInput, setOpeningInput] = useState(String(initial.openingBalance));
+  const [notice, setNotice] = useState("");
+
+  function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const parsed = Number(String(openingInput).replace(",", "."));
+    const openingBalance = Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : 0;
+
+    saveBalanceAnchor({
+      startMonth,
+      openingBalance,
+      updatedAt: new Date().toISOString(),
+    });
+
+    setNotice(
+      `Contagem recalculada a partir de ${monthLabel(startMonth)} com saldo inicial de ${formatMoney(openingBalance, { hide, currency, rate })}. Meses anteriores não entram no saldo anterior.`,
+    );
+  }
+
+  return (
+    <CardBox
+      title="Contagem do saldo acumulado"
+      sub="Não conta metas, reserva e benefício"
+      className="mt-4"
+    >
+      <form onSubmit={onSubmit} className="grid gap-3 sm:grid-cols-2 sm:items-end">
+        <Field label="Começar a contar o saldo a partir de">
+          <input
+            type="month"
+            value={startMonth}
+            onChange={(e) => setStartMonth(e.target.value)}
+            className="vn-input"
+            required
+          />
+        </Field>
+        <Field label="Saldo inicial nesse mês (R$)">
+          <input
+            type="number"
+            step="0.01"
+            value={openingInput}
+            onChange={(e) => setOpeningInput(e.target.value)}
+            className="vn-input tabular-nums"
+            required
+          />
+        </Field>
+        <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
+          <Btn type="submit">Salvar e recalcular</Btn>
+          {notice && <p className="text-xs text-emerald-300">{notice}</p>}
+        </div>
+      </form>
+    </CardBox>
+  );
+}
 
 function Page() {
   const [token, setToken] = useState("");
@@ -155,6 +218,8 @@ function Page() {
           )}
         </CardBox>
       </div>
+
+      <BalanceAnchorCard />
     </>
   );
 }

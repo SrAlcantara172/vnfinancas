@@ -24,13 +24,18 @@ import {
   Progress,
   RowActionsMenu,
 } from "@/components/vn/ui";
+import {
+  loadBalanceAdjustments,
+  loadBalanceAnchor,
+  saveBalanceAdjustments,
+} from "@/lib/balance-config";
 import { purchaseBaseInvoiceMonth } from "@/lib/card-cycle";
 import {
   computeCarryOverChain,
   formatMoney,
   semanticAmountTone,
   type MonthBalanceAdjustment,
-  type MonthlyFlow,
+  type MonthlyBalanceFlow,
 } from "@/lib/format-and-carry";
 import {
   actions,
@@ -84,31 +89,8 @@ export const Route = createFileRoute("/")({
   ),
 });
 
-const CARRY_ADJ_STORAGE_KEY = "vnfinancas:month-carry-adjustments:v1";
-
-function loadLocalCarryAdjustments(): Record<string, MonthBalanceAdjustment> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(CARRY_ADJ_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, MonthBalanceAdjustment>;
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveLocalCarryAdjustments(map: Record<string, MonthBalanceAdjustment>) {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(CARRY_ADJ_STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-function collectCandidateMonths(data: Data, currentMonth: string): string[] {
-  const months = new Set<string>([currentMonth]);
+function collectMonths(data: Data, currentMonth: string, startMonth: string): string[] {
+  const months = new Set<string>([currentMonth, startMonth]);
   for (const i of data.incomes) if (i.month) months.add(i.month);
   for (const b of data.bills) if (b.due?.length >= 7) months.add(b.due.slice(0, 7));
   for (const t of data.transfers) if (t.date?.length >= 7) months.add(t.date.slice(0, 7));
@@ -117,18 +99,51 @@ function collectCandidateMonths(data: Data, currentMonth: string): string[] {
     if (p.cycleMonth) months.add(p.cycleMonth);
   }
   const sorted = Array.from(months).filter((m) => /^\d{4}-\d{2}$/.test(m)).sort();
-  if (sorted.length === 0) return [currentMonth];
+  const minM = sorted[0] ?? startMonth;
+  const maxM = currentMonth > (sorted[sorted.length - 1] ?? currentMonth) ? currentMonth : (sorted[sorted.length - 1] ?? currentMonth);
 
   const expanded = new Set<string>(sorted);
-  const start = sorted[0]!;
-  let cursor = start;
+  let cursor = minM;
   let guard = 0;
-  while (cursor <= currentMonth && guard < 120) {
+  while (cursor <= maxM && guard < 120) {
     expanded.add(cursor);
     cursor = addMonths(cursor, 1);
     guard += 1;
   }
   return Array.from(expanded).sort();
+}
+
+function buildMonthFlow(data: Data, m: string): MonthlyBalanceFlow {
+  const s = summary(data, m);
+  const monthBills = data.bills.filter((b) => billInstallmentNum(b, m) > 0);
+  const paidBills = monthBills
+    .filter((b) => isBillPaid(b, m))
+    .reduce((acc, b) => acc + billEffectiveAmount(b, m), 0);
+
+  const monthTransfers = data.transfers.filter((t) => transferInstallmentNum(t, m) > 0);
+  const doneTransfers = monthTransfers
+    .filter((t) => isTransferDone(t, m))
+    .reduce((acc, t) => acc + transferEffectiveAmount(t, m), 0);
+
+  const creditCards = data.cards.filter((c) => c.kind !== "meal");
+  const paidCards = creditCards.reduce((acc, c) => {
+    const inv = invoice(data, c.id, m);
+    const pending = invoicePending(data, c.id, m);
+    const paidPart = Math.max(0, Math.round((inv - pending) * 100) / 100);
+    return acc + paidPart;
+  }, 0);
+
+  return {
+    month: m,
+    realizedIncome: s.income,
+    realizedBills: paidBills,
+    realizedCards: paidCards,
+    realizedTransfers: doneTransfers,
+    projectedIncome: s.income,
+    projectedBills: s.billsTotal,
+    projectedCards: s.cards,
+    projectedTransfers: s.transfersTotal,
+  };
 }
 
 function Dashboard() {
@@ -137,11 +152,13 @@ function Dashboard() {
   const s = summary(data, month);
   const sym = currency === "EUR" ? "€" : "R$";
   const fromBrl = (v: number) => Number((currency === "EUR" ? v / rate : v).toFixed(2));
-  const money = (v: number, showPlus = false) =>
-    formatMoney(v, { hide, currency, rate, showPlus });
+  const money = (v: number, showPlus = false) => formatMoney(v, { hide, currency, rate, showPlus });
+
+  const incomeMonths = data.incomes.map((i) => i.month).filter((m): m is string => Boolean(m));
+  const anchor = loadBalanceAnchor(incomeMonths, month);
 
   const [adjustments, setAdjustments] = useState<Record<string, MonthBalanceAdjustment>>(() =>
-    loadLocalCarryAdjustments(),
+    loadBalanceAdjustments(),
   );
   const [openingModalOpen, setOpeningModalOpen] = useState(false);
   const [openingInput, setOpeningInput] = useState("");
@@ -168,24 +185,12 @@ function Dashboard() {
   const [moveModal, setMoveModal] = useState<{ purchase: Purchase; partAmount: number } | null>(null);
 
   useEffect(() => {
-    saveLocalCarryAdjustments(adjustments);
+    saveBalanceAdjustments(adjustments);
   }, [adjustments]);
 
-  const candidateMonths = collectCandidateMonths(data, month);
-  const monthlyFlows: MonthlyFlow[] = candidateMonths.map((m) => {
-    const ms = summary(data, m);
-    return {
-      month: m,
-      income: ms.income,
-      billsTotal: ms.billsTotal,
-      cardsTotal: ms.cards,
-      transfersTotal: ms.transfersTotal,
-    };
-  });
-
-  const carry = computeCarryOverChain(monthlyFlows, adjustments, month);
-  const effectiveFree = carry.freeBalance;
-  const effectiveExpectedInAccount = Math.round((carry.openingBalance + s.income - s.paidOutTotal) * 100) / 100;
+  const months = collectMonths(data, month, anchor.startMonth);
+  const flows = months.map((m) => buildMonthFlow(data, m));
+  const carry = computeCarryOverChain(flows, anchor, adjustments, month);
 
   const incomes = data.incomes.filter((i) => incomeInMonth(i, month));
   const bills = data.bills.filter((b) => billInstallmentNum(b, month) > 0);
@@ -197,9 +202,7 @@ function Dashboard() {
   const limitPct = totalLimit > 0 ? Math.round((totalUsed / totalLimit) * 100) : 0;
 
   const byCat = CATEGORIES.map((cat) => {
-    const fromBills = bills
-      .filter((b) => b.category === cat)
-      .reduce((acc, b) => acc + billEffectiveAmount(b, month), 0);
+    const fromBills = bills.filter((b) => b.category === cat).reduce((acc, b) => acc + billEffectiveAmount(b, month), 0);
     const fromTransfers = transfers
       .filter((t) => (t.category || "Outros") === cat)
       .reduce((acc, t) => acc + transferEffectiveAmount(t, month), 0);
@@ -213,10 +216,8 @@ function Dashboard() {
   const maxCat = byCat[0]?.total ?? 1;
 
   function openCarryModal() {
-    const currentVal = carry.manualAdjustment
-      ? carry.manualAdjustment.manualOpeningBalance
-      : carry.autoOpeningBalance;
-    setOpeningInput(String(fromBrl(currentVal)));
+    const current = carry.manualAdjustment ? carry.manualAdjustment.manualOpeningBalance : carry.autoOpeningBalance;
+    setOpeningInput(String(fromBrl(current)));
     setOpeningNote(carry.manualAdjustment?.note ?? "");
     setOpeningModalOpen(true);
   }
@@ -226,22 +227,24 @@ function Dashboard() {
     const parsed = Number(String(openingInput).replace(",", "."));
     if (!Number.isFinite(parsed)) return;
     const brlVal = Math.round(toBrl(parsed) * 100) / 100;
-    const next: MonthBalanceAdjustment = {
-      month,
-      manualOpeningBalance: brlVal,
-      note: openingNote.trim() || "Ajuste manual",
-      autoOpeningSnapshot: carry.autoOpeningBalance,
-      updatedAt: new Date().toISOString(),
-    };
-    setAdjustments((prev) => ({ ...prev, [month]: next }));
+    setAdjustments((prev) => ({
+      ...prev,
+      [month]: {
+        month,
+        manualOpeningBalance: brlVal,
+        note: openingNote.trim() || "Ajuste manual",
+        autoOpeningSnapshot: carry.autoOpeningBalance,
+        updatedAt: new Date().toISOString(),
+      },
+    }));
     setOpeningModalOpen(false);
   }
 
   function clearCarryAdjustment() {
     setAdjustments((prev) => {
-      const copy = { ...prev };
-      delete copy[month];
-      return copy;
+      const next = { ...prev };
+      delete next[month];
+      return next;
     });
     setOpeningModalOpen(false);
   }
@@ -255,13 +258,7 @@ function Dashboard() {
   function openTransferDiscount(t: Transfer) {
     const cur = transferDiscountInMonth(t, month);
     setDiscountInput(String(fromBrl(cur)));
-    setDiscountModal({
-      kind: "transfer",
-      id: t.id,
-      desc: t.desc || t.person,
-      baseAmount: t.amount,
-      currentDiscount: cur,
-    });
+    setDiscountModal({ kind: "transfer", id: t.id, desc: t.desc || t.person, baseAmount: t.amount, currentDiscount: cur });
   }
 
   function submitDiscount(e: FormEvent<HTMLFormElement>) {
@@ -269,11 +266,8 @@ function Dashboard() {
     if (!discountModal) return;
     const val = Math.max(0, Number(String(discountInput).replace(",", ".")) || 0);
     const brlVal = toBrl(val);
-    if (discountModal.kind === "bill") {
-      actions.setBillDiscount(discountModal.id, month, brlVal);
-    } else {
-      actions.setTransferDiscount(discountModal.id, month, brlVal);
-    }
+    if (discountModal.kind === "bill") actions.setBillDiscount(discountModal.id, month, brlVal);
+    else actions.setTransferDiscount(discountModal.id, month, brlVal);
     setDiscountModal(null);
   }
 
@@ -296,17 +290,14 @@ function Dashboard() {
     if (!refundModal) return;
     const val = Math.max(0, Number(String(refundInput).replace(",", ".")) || 0);
     const brlVal = toBrl(val);
-    if (refundModal.kind === "purchase") {
-      actions.setPurchaseRefund(refundModal.id, month, brlVal);
-    } else {
-      actions.setInvoiceRefund(refundModal.id, month, brlVal);
-    }
+    if (refundModal.kind === "purchase") actions.setPurchaseRefund(refundModal.id, month, brlVal);
+    else actions.setInvoiceRefund(refundModal.id, month, brlVal);
     setRefundModal(null);
   }
 
-  const expectedTone = semanticAmountTone(effectiveExpectedInAccount);
-  const freeTone = semanticAmountTone(effectiveFree);
   const openingTone = semanticAmountTone(carry.openingBalance);
+  const currentTone = semanticAmountTone(carry.currentFreeBalance);
+  const projectedTone = semanticAmountTone(carry.projectedFreeBalance);
 
   return (
     <>
@@ -314,7 +305,7 @@ function Dashboard() {
         <div className="min-w-0">
           <h1 className="truncate text-2xl font-semibold tracking-tight">Visão geral</h1>
           <p className="text-[13.5px] text-slate-300">
-            Resumo de {monthLabel(month)} ·{" "}
+            Resumo de {monthLabel(month)} · Contagem desde {monthLabel(carry.startMonth)} ·{" "}
             <span className="tabular-nums text-slate-200">
               € 1 = {rate.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BRL
             </span>
@@ -332,13 +323,14 @@ function Dashboard() {
         </div>
       </div>
 
-      {/* Composição explícita do carry-over (sem misturar saldo anterior com rendas do mês) */}
       <CardBox
-        title="Composição do saldo do mês"
+        title="Saldo que veio do mês passado"
         sub={
-          carry.manualAdjustment
-            ? `Ajuste manual ativo (${carry.manualAdjustment.note}) · Automático: ${money(carry.autoOpeningBalance)}`
-            : "Carry-over automático (exclui metas, reservas e benefícios)"
+          carry.beforeStartMonth
+            ? `Mês anterior à data-base (${monthLabel(carry.startMonth)}) — não conta metas, reserva e benefício`
+            : carry.manualAdjustment
+              ? `Ajuste manual (${carry.manualAdjustment.note}) · Não conta metas, reserva e benefício`
+              : "Não conta metas, reserva e benefício"
         }
         icon={<Landmark className="h-4 w-4" />}
         className="mb-6"
@@ -348,47 +340,35 @@ function Dashboard() {
           </Btn>
         }
       >
-        <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
           <div className="rounded-xl border border-border/70 bg-muted/25 p-3">
             <p className="text-[12px] text-slate-400">
-              {carry.openingBalance < 0 ? "Saldo anterior negativo" : "Saldo anterior"}
+              {carry.isStartMonth ? "Saldo inicial do mês" : "Saldo que veio do mês passado"}
             </p>
             <p
               className={`mt-1 tabular-nums text-base font-semibold ${
-                openingTone === "bad"
-                  ? "text-destructive"
-                  : openingTone === "ok"
-                    ? "text-success"
-                    : "text-foreground"
+                openingTone === "bad" ? "text-destructive" : openingTone === "ok" ? "text-success" : "text-foreground"
               }`}
             >
               {money(carry.openingBalance, carry.openingBalance > 0)}
             </p>
           </div>
           <div className="rounded-xl border border-border/70 bg-muted/25 p-3">
-            <p className="text-[12px] text-slate-400">+ Rendas do mês</p>
-            <p className="mt-1 tabular-nums text-base font-semibold text-foreground">{money(carry.income)}</p>
+            <p className="text-[12px] text-slate-400">Rendas do mês</p>
+            <p className="mt-1 tabular-nums text-base font-semibold text-foreground">{money(s.income)}</p>
           </div>
           <div className="rounded-xl border border-border/70 bg-muted/25 p-3">
-            <p className="text-[12px] text-slate-400">− Despesas</p>
-            <p className="mt-1 tabular-nums text-base font-semibold text-foreground">{money(carry.expenses)}</p>
+            <p className="text-[12px] text-slate-400">Pago / enviado no mês</p>
+            <p className="mt-1 tabular-nums text-base font-semibold text-foreground">{money(carry.realizedOut)}</p>
           </div>
-          <div className="rounded-xl border border-border/70 bg-muted/25 p-3">
-            <p className="text-[12px] text-slate-400">− Transferências</p>
-            <p className="mt-1 tabular-nums text-base font-semibold text-foreground">{money(carry.transfers)}</p>
-          </div>
-          <div className="col-span-2 rounded-xl border border-border bg-muted/50 p-3 sm:col-span-1">
-            <p className="text-[12px] text-slate-300">= Saldo acumulado até aqui</p>
+          <div className="rounded-xl border border-border bg-muted/50 p-3">
+            <p className="text-[12px] text-slate-300">Saldo livre atual</p>
             <p
               className={`mt-1 tabular-nums text-base font-semibold ${
-                freeTone === "bad"
-                  ? "text-destructive"
-                  : freeTone === "ok"
-                    ? "text-success"
-                    : "text-foreground"
+                currentTone === "bad" ? "text-destructive" : currentTone === "ok" ? "text-success" : "text-foreground"
               }`}
             >
-              {money(carry.accumulatedUntilHere)}
+              {money(carry.currentFreeBalance)}
             </p>
           </div>
         </div>
@@ -409,17 +389,17 @@ function Dashboard() {
           icon={<Receipt className="h-4 w-4" />}
         />
         <Kpi
-          label="Deveria ter em conta agora"
-          value={money(effectiveExpectedInAccount)}
-          hint={`Pago: ${money(s.paidOutTotal)} · Falta: ${money(s.pendingTotal)}`}
-          tone={expectedTone}
+          label="Saldo livre atual"
+          value={money(carry.currentFreeBalance)}
+          hint={`Pago/enviado: ${money(carry.realizedOut)}`}
+          tone={currentTone}
           icon={<Landmark className="h-4 w-4" />}
         />
         <Kpi
-          label="Saldo livre atual"
-          value={money(effectiveFree)}
-          hint={`Saldo acumulado até aqui · Anterior ${money(carry.openingBalance)}`}
-          tone={freeTone}
+          label="Saldo projetado do mês"
+          value={money(carry.projectedFreeBalance)}
+          hint={`Falta pagar: ${money(s.pendingTotal)}`}
+          tone={projectedTone}
           icon={<TrendingUp className="h-4 w-4" />}
         />
       </section>
@@ -428,13 +408,13 @@ function Dashboard() {
         <div className="space-y-4 lg:col-span-7">
           <CardBox
             title="Rendas"
-            sub="Entradas do mês (sem saldo anterior)"
+            sub="Entradas do mês"
             icon={<Wallet className="h-4 w-4" />}
             action={
               <button
                 type="button"
                 onClick={() => f.open("income")}
-                className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2.5 text-[13px] text-primary hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2.5 text-[13px] text-primary hover:bg-accent"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Adicionar
@@ -451,7 +431,7 @@ function Dashboard() {
                   </Btn>
                 }
               >
-                Cadastre sua primeira entrada para acompanhar o saldo.
+                Cadastre sua entrada para acompanhar o saldo.
               </Empty>
             ) : (
               <ul className="divide-y divide-border">
@@ -475,10 +455,7 @@ function Dashboard() {
             sub={`${bills.filter((b) => isBillPaid(b, month)).length} de ${bills.length} pagas`}
             icon={<Receipt className="h-4 w-4" />}
             action={
-              <Link
-                to="/contas"
-                className="inline-flex min-h-11 items-center rounded-lg px-2.5 text-[13px] text-primary hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-              >
+              <Link to="/contas" className="inline-flex min-h-11 items-center px-2.5 text-[13px] text-primary hover:underline">
                 Ver todas
               </Link>
             }
@@ -493,7 +470,7 @@ function Dashboard() {
                   </Btn>
                 }
               >
-                Contas fixas, parcelas e assinaturas aparecem aqui.
+                Contas e assinaturas aparecem aqui.
               </Empty>
             ) : (
               <ul className="divide-y divide-border">
@@ -524,28 +501,18 @@ function Dashboard() {
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <div className="mr-1 text-right">
-                          {discount > 0 && (
-                            <span className="block text-[11px] text-slate-400 line-through">
-                              {money(b.amount)}
-                            </span>
-                          )}
-                          <span className="tabular-nums font-medium">{money(effective)}</span>
-                        </div>
+                        <span className="tabular-nums mr-1 font-medium">{money(effective)}</span>
                         <button
                           type="button"
                           onClick={() => actions.toggleBillPaid(b.id, month)}
                           aria-label={paid ? `Desmarcar ${b.desc}` : `Marcar ${b.desc} como paga`}
-                          className={`grid h-11 w-11 place-items-center rounded-xl border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                            paid
-                              ? "border-success/40 bg-success/15 text-success"
-                              : "border-border text-slate-300 hover:bg-accent"
+                          className={`grid h-11 w-11 place-items-center rounded-xl border ${
+                            paid ? "border-success/40 bg-success/15 text-success" : "border-border text-slate-300 hover:bg-accent"
                           }`}
                         >
                           <Check className="h-4 w-4" />
                         </button>
                         <RowActionsMenu
-                          label={`Ações para ${b.desc}`}
                           items={[
                             {
                               label: discount > 0 ? "Editar abatimento" : "Abater valor",
@@ -577,7 +544,7 @@ function Dashboard() {
               <button
                 type="button"
                 onClick={() => f.open("transfer")}
-                className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2.5 text-[13px] text-primary hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2.5 text-[13px] text-primary hover:bg-accent"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Registrar
@@ -594,7 +561,7 @@ function Dashboard() {
                   </Btn>
                 }
               >
-                Repasses e envios recorrentes aparecem aqui.
+                Envios para pessoas aparecem aqui.
               </Empty>
             ) : (
               <ul className="divide-y divide-border">
@@ -602,9 +569,7 @@ function Dashboard() {
                   const done = isTransferDone(t, month);
                   const discount = transferDiscountInMonth(t, month);
                   const effective = transferEffectiveAmount(t, month);
-                  const remaining = transferRemainingAmount(t, month);
                   const num = transferInstallmentNum(t, month);
-                  const endM = transferEndMonth(t);
                   const recurring = isRecurringTransfer(t);
                   return (
                     <li key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm">
@@ -614,39 +579,24 @@ function Dashboard() {
                           {done && <PaidBadge label="Enviada" />}
                         </div>
                         <p className="truncate text-[12px] text-slate-400">
-                          {t.desc || "Transferência"} · {t.category || "Outros"} · dia {t.date.slice(8, 10) || "—"}
-                          {recurring
-                            ? ` · Mensal (${num}ª)`
-                            : t.installments && t.installments > 1
-                              ? ` · Parcela ${num}/${t.installments} (até ${endM ? shortMonthLabel(endM) : "—"})`
-                              : ""}
+                          {t.desc || "Transferência"} · {t.category || "Outros"}
+                          {recurring ? ` · Mensal (${num}ª)` : ""}
                           {discount > 0 && ` · Abatimento ${money(discount)}`}
-                          {!recurring && t.installments && t.installments > 1 && ` · Falta ${money(remaining)}`}
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <div className="mr-1 text-right">
-                          {discount > 0 && (
-                            <span className="block text-[11px] text-slate-400 line-through">
-                              {money(t.amount)}
-                            </span>
-                          )}
-                          <span className="tabular-nums font-medium">{money(effective)}</span>
-                        </div>
+                        <span className="tabular-nums mr-1 font-medium">{money(effective)}</span>
                         <button
                           type="button"
                           onClick={() => actions.toggleTransferDone(t.id, month)}
                           aria-label={done ? `Desmarcar ${t.person}` : `Marcar ${t.person} como enviada`}
-                          className={`grid h-11 w-11 place-items-center rounded-xl border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                            done
-                              ? "border-success/40 bg-success/15 text-success"
-                              : "border-border text-slate-300 hover:bg-accent"
+                          className={`grid h-11 w-11 place-items-center rounded-xl border ${
+                            done ? "border-success/40 bg-success/15 text-success" : "border-border text-slate-300 hover:bg-accent"
                           }`}
                         >
                           <Check className="h-4 w-4" />
                         </button>
                         <RowActionsMenu
-                          label={`Ações para ${t.person}`}
                           items={[
                             {
                               label: discount > 0 ? "Editar abatimento" : "Abater valor",
@@ -670,17 +620,10 @@ function Dashboard() {
         <div className="space-y-4 lg:col-span-5">
           <CardBox
             title="Cartões e benefícios"
-            sub={
-              totalLimit > 0
-                ? `Crédito usado: ${money(totalUsed)} de ${money(totalLimit)}`
-                : "Crédito e benefícios separados"
-            }
+            sub={totalLimit > 0 ? `Crédito usado: ${money(totalUsed)} de ${money(totalLimit)}` : "Não conta metas, reserva e benefício"}
             icon={<CreditCard className="h-4 w-4" />}
             action={
-              <Link
-                to="/cartoes"
-                className="inline-flex min-h-11 items-center rounded-lg px-2.5 text-[13px] text-primary hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-              >
+              <Link to="/cartoes" className="inline-flex min-h-11 items-center px-2.5 text-[13px] text-primary hover:underline">
                 Gerenciar
               </Link>
             }
@@ -695,7 +638,7 @@ function Dashboard() {
                   </Btn>
                 }
               >
-                Adicione cartões de crédito ou benefícios recarregáveis.
+                Adicione cartões ou benefícios.
               </Empty>
             ) : (
               <div className="space-y-4">
@@ -722,16 +665,9 @@ function Dashboard() {
                               <div className="flex shrink-0 items-center gap-1.5">
                                 <span className="tabular-nums font-semibold text-warning">{money(inv)}</span>
                                 <RowActionsMenu
-                                  label={`Ações da fatura ${c.name}`}
                                   items={[
-                                    {
-                                      label: paid ? "Reabrir fatura" : "Marcar fatura paga",
-                                      onClick: () => actions.toggleInvoicePaid(c.id, month),
-                                    },
-                                    {
-                                      label: invRefund > 0 ? `Estorno (${money(invRefund)})` : "Registrar estorno na fatura",
-                                      onClick: () => openInvoiceRefund(c),
-                                    },
+                                    { label: paid ? "Reabrir fatura" : "Marcar fatura paga", onClick: () => actions.toggleInvoicePaid(c.id, month) },
+                                    { label: invRefund > 0 ? `Estorno (${money(invRefund)})` : "Estorno na fatura", onClick: () => openInvoiceRefund(c) },
                                   ]}
                                 />
                               </div>
@@ -753,40 +689,26 @@ function Dashboard() {
                                       <button
                                         type="button"
                                         onClick={() => actions.togglePurchasePaid(p.id, month)}
-                                        className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg px-1 text-left hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                        className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg px-1 text-left hover:bg-accent/60"
                                       >
                                         <span
                                           className={`grid h-5 w-5 shrink-0 place-items-center rounded border ${
-                                            checked
-                                              ? "border-success bg-success/20 text-success"
-                                              : "border-border text-transparent"
+                                            checked ? "border-success bg-success/20 text-success" : "border-border text-transparent"
                                           }`}
                                         >
                                           <Check className="h-3 w-3" />
                                         </span>
                                         <span className="truncate text-slate-200">
                                           {p.desc}
-                                          {p.recurring
-                                            ? " (mensal)"
-                                            : p.installments > 1
-                                              ? ` (${instNum}/${p.installments})`
-                                              : ""}
-                                          {pRefund > 0 ? ` · estorno ${money(pRefund)}` : ""}
+                                          {p.recurring ? " (mensal)" : p.installments > 1 ? ` (${instNum}/${p.installments})` : ""}
                                         </span>
                                       </button>
                                       <div className="flex shrink-0 items-center gap-1">
                                         <span className="tabular-nums text-slate-200">{money(partAmount)}</span>
                                         <RowActionsMenu
-                                          label={`Ações para ${p.desc}`}
                                           items={[
-                                            {
-                                              label: pRefund > 0 ? "Editar estorno" : "Estornar",
-                                              onClick: () => openPurchaseRefund(p),
-                                            },
-                                            {
-                                              label: "Abater na conta corrente",
-                                              onClick: () => setMoveModal({ purchase: p, partAmount }),
-                                            },
+                                            { label: pRefund > 0 ? "Editar estorno" : "Estornar", onClick: () => openPurchaseRefund(p) },
+                                            { label: "Abater na conta corrente", onClick: () => setMoveModal({ purchase: p, partAmount }) },
                                           ]}
                                         />
                                       </div>
@@ -814,11 +736,11 @@ function Dashboard() {
                           <div className="mb-1 flex items-center justify-between gap-2 text-sm font-medium">
                             <span className="truncate">{c.name}</span>
                             <span className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs text-emerald-300">
-                              Benefício (sem fatura)
+                              Benefício
                             </span>
                           </div>
                           <p className="text-xs text-slate-200">
-                            Benefício: saldo <strong className="tabular-nums text-success">{money(available)}</strong>, gasto no mês{" "}
+                            Saldo <strong className="tabular-nums text-success">{money(available)}</strong> · Gasto{" "}
                             <strong className="tabular-nums text-warning">{money(spent)}</strong>
                           </p>
                           <div className="mt-2">
@@ -841,7 +763,7 @@ function Dashboard() {
           <CardBox title="Gastos por categoria" sub="Distribuição no mês" icon={<Sparkles className="h-4 w-4" />}>
             {byCat.length === 0 ? (
               <Empty icon={<Sparkles className="h-5 w-5" />} title="Sem gastos no mês">
-                As categorias aparecem assim que houver lançamentos.
+                As categorias aparecem com novos lançamentos.
               </Empty>
             ) : (
               <div className="space-y-3">
@@ -860,16 +782,10 @@ function Dashboard() {
         </div>
       </section>
 
-      {/* Modal Ajustar saldo anterior */}
-      <Modal
-        open={openingModalOpen}
-        onClose={() => setOpeningModalOpen(false)}
-        title={`Saldo anterior — ${monthLabel(month)}`}
-      >
+      <Modal open={openingModalOpen} onClose={() => setOpeningModalOpen(false)} title={`Saldo anterior — ${monthLabel(month)}`}>
         <form onSubmit={submitCarryAdjustment}>
           <p className="mb-3 text-[13px] text-slate-300">
-            Cálculo automático: <strong className="text-foreground">{money(carry.autoOpeningBalance)}</strong>.
-            Informe um valor para sobrescrever apenas este mês sem apagar o histórico automático.
+            Cálculo do mês: <strong className="text-foreground">{money(carry.autoOpeningBalance)}</strong>.
           </p>
           <Field label={`Saldo anterior manual (${sym})`}>
             <input
@@ -881,18 +797,18 @@ function Dashboard() {
               required
             />
           </Field>
-          <Field label="Observação do ajuste">
+          <Field label="Observação">
             <input
               value={openingNote}
               onChange={(e) => setOpeningNote(e.target.value)}
-              placeholder="Ex.: conferência extrato bancário"
+              placeholder="Ex.: conferência do extrato"
               className="vn-input"
             />
           </Field>
           <div className="flex flex-wrap gap-2">
             {carry.manualAdjustment && (
               <Btn type="button" variant="ghost" onClick={clearCarryAdjustment}>
-                Voltar ao automático
+                Voltar ao calculado
               </Btn>
             )}
             <Btn type="button" variant="ghost" onClick={() => setOpeningModalOpen(false)} className="flex-1">
@@ -905,18 +821,9 @@ function Dashboard() {
         </form>
       </Modal>
 
-      {/* Modal Abater */}
-      <Modal
-        open={!!discountModal}
-        onClose={() => setDiscountModal(null)}
-        title={discountModal ? `Abater em ${discountModal.desc}` : "Abater valor"}
-      >
+      <Modal open={!!discountModal} onClose={() => setDiscountModal(null)} title={discountModal ? `Abater em ${discountModal.desc}` : "Abater valor"}>
         {discountModal && (
           <form onSubmit={submitDiscount}>
-            <p className="mb-3 text-[13px] text-slate-300">
-              Valor original: <strong className="text-foreground">{money(discountModal.baseAmount)}</strong>.
-              Informe o valor abatido/descontado neste mês (0 remove o abatimento).
-            </p>
             <Field label={`Valor abatido (${sym})`}>
               <input
                 type="number"
@@ -941,18 +848,9 @@ function Dashboard() {
         )}
       </Modal>
 
-      {/* Modal Estorno */}
-      <Modal
-        open={!!refundModal}
-        onClose={() => setRefundModal(null)}
-        title={refundModal ? `Estorno — ${refundModal.desc}` : "Estorno"}
-      >
+      <Modal open={!!refundModal} onClose={() => setRefundModal(null)} title={refundModal ? `Estorno — ${refundModal.desc}` : "Estorno"}>
         {refundModal && (
           <form onSubmit={submitRefund}>
-            <p className="mb-3 text-[13px] text-slate-300">
-              Valor base no mês: <strong className="text-foreground">{money(refundModal.baseAmount)}</strong>.
-              Informe o valor estornado (0 remove o estorno).
-            </p>
             <Field label={`Valor estornado (${sym})`}>
               <input
                 type="number"
@@ -976,14 +874,11 @@ function Dashboard() {
         )}
       </Modal>
 
-      {/* Modal Abater na conta corrente */}
       <Modal open={!!moveModal} onClose={() => setMoveModal(null)} title="Abater parcela na conta corrente">
         {moveModal && (
           <div className="space-y-4">
             <p className="text-[13.5px] text-slate-200">
-              Lançar <strong>{money(moveModal.partAmount)}</strong> de <strong>{moveModal.purchase.desc}</strong> como
-              conta paga hoje e{" "}
-              {moveModal.purchase.recurring ? "manter a assinatura mensal" : "reduzir 1 parcela do cartão"}?
+              Lançar <strong>{money(moveModal.partAmount)}</strong> de <strong>{moveModal.purchase.desc}</strong> como conta paga hoje?
             </p>
             <div className="flex gap-2">
               <Btn type="button" variant="ghost" onClick={() => setMoveModal(null)} className="flex-1">
@@ -997,7 +892,7 @@ function Dashboard() {
                 }}
                 className="flex-1"
               >
-                Confirmar abatimento
+                Confirmar
               </Btn>
             </div>
           </div>
