@@ -16,6 +16,7 @@ import {
   actions,
   brl,
   cardInvoiceLineItems,
+  cardClosingDateInMonth,
   cardInvoiceReconciliation,
   CATEGORIES,
   isInvoiceClosed,
@@ -45,8 +46,7 @@ type CardPatchPayload = {
   benefitLimit: number;
   rechargeDay?: number | undefined;
   closingDay?: number | undefined;
-  closingMonth?: string | undefined;
-  dueDay: number;
+  closingDatesByMonth?: Record<string, string> | undefined;dueDay: number;
   last4?: string | undefined;
 };
 
@@ -109,7 +109,10 @@ function Page() {
     const benefitLimitVal = Number(fd.get("benefitLimit") || 0);
     const rechargeDay = Number(fd.get("rechargeDay") || 1);
     const closingDay = Number(fd.get("closingDay") || 28);
-    const closingMonth = String(fd.get("closingMonth") || "").trim() || undefined;
+    const monthClosingDate = String(fd.get("monthClosingDate") || "").trim();
+    const nextClosingDates: Record<string, string> = { ...(editingCard.closingDatesByMonth ?? {}) };
+    if (monthClosingDate) nextClosingDates[month] = monthClosingDate;
+    else delete nextClosingDates[month];
     const dueDay = Number(fd.get("dueDay") || 10);
     const last4 = String(fd.get("last4") || "").replace(/\D/g, "").slice(0, 4);
 
@@ -152,8 +155,7 @@ function Page() {
       limit: toBrl(limitVal),
       benefitLimit: toBrl(Math.max(0, benefitLimitVal)),
       closingDay,
-      closingMonth,
-      dueDay,
+      closingDatesByMonth: nextClosingDates,dueDay,
       last4,
     };
 
@@ -343,7 +345,7 @@ function Page() {
                 sub={
                   meal
                     ? `Benefício/Refeição · Recarga ${brl(mealInfo.recharge, hide)} dia ${c.rechargeDay ?? 1} · Sem fatura`
-                    : `Crédito · Fechamento dia ${c.closingDay}${c.closingMonth ? ` (${monthLabel(c.closingMonth)})` : ""} · Vencimento dia ${c.dueDay}${hasCycleConfigured(c) ? "" : " (sem ciclo definido)"}`
+                    : `Crédito · Fechamento ${cardClosingDateInMonth(c, month) ? cardClosingDateInMonth(c, month)!.split("-").reverse().join("/") : `dia ${c.closingDay}`} · Vencimento dia ${c.dueDay}${hasCycleConfigured(c) ? "" : " (sem ciclo definido)"}`
                 }
                 icon={<CreditCard className="h-4 w-4" />}
                 action={

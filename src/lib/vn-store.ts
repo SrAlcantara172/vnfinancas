@@ -52,6 +52,7 @@ export type Card = {
   dueDay: number;
   closingDay?: number | undefined;
   closingMonth?: string | undefined;
+  closingDatesByMonth?: Record<string, string> | undefined;
   cycleConfigured?: boolean | undefined;
   invoiceMonth?: string | undefined;
   last4?: string | undefined;
@@ -158,6 +159,7 @@ let started = false;
 let channel: RealtimeChannel | null = null;
 const subs = new Set<() => void>();
 const HIDE_KEY = "vnfinancas:hide";
+const CARDS_SCHEMA_FALLBACK_KEY = "vnfinancas:cards_schema_fallback:v1";
 
 function set(next: Partial<State>) {
   state = { ...state, ...next };
@@ -174,6 +176,7 @@ const COL: Record<string, string> = {
   dueDay: "due_day",
   closingDay: "closing_day",
   closingMonth: "closing_month",
+  closingDatesByMonth: "closing_dates_by_month",
   cycleConfigured: "cycle_configured",
   invoiceMonth: "invoice_month",
   purchaseDate: "purchase_date",
@@ -196,6 +199,69 @@ const COL: Record<string, string> = {
 };
 const toDb = (o: object) =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => [COL[k] ?? k, v]));
+
+function isMissingCardSchemaCol(message: string): boolean {
+  return (
+    /column of 'cards' in the schema cache/i.test(message) &&
+    /(closing_month|closed_months|closing_dates_by_month)/i.test(message)
+  );
+}
+
+function saveLocalCardCycleFallback(cardId: string, patch: Record<string, unknown>) {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = JSON.parse(localStorage.getItem(CARDS_SCHEMA_FALLBACK_KEY) || "{}") as Record<
+      string,
+      Record<string, unknown>
+    >;
+    const prev = raw[cardId] ?? {};
+    raw[cardId] = {
+      ...prev,
+      ...(patch["closing_month"] !== undefined ? { closing_month: patch["closing_month"] } : {}),
+      ...(patch["closed_months"] !== undefined ? { closed_months: patch["closed_months"] } : {}),
+      ...(patch["closing_dates_by_month"] !== undefined
+        ? { closing_dates_by_month: patch["closing_dates_by_month"] }
+        : {}),
+    };
+    localStorage.setItem(CARDS_SCHEMA_FALLBACK_KEY, JSON.stringify(raw));
+  } catch { /* ignore */ }
+}
+
+function applyLocalCardCycleFallback(cards: Card[]): Card[] {
+  if (typeof window === "undefined") return cards;
+  try {
+    const raw = JSON.parse(localStorage.getItem(CARDS_SCHEMA_FALLBACK_KEY) || "{}") as Record<
+      string,
+      {
+        closing_month?: string;
+        closed_months?: Record<string, boolean>;
+        closing_dates_by_month?: Record<string, string>;
+      }
+    >;
+    return cards.map((c) => {
+      const fb = raw[c.id];
+      if (!fb) return c;
+      return {
+        ...c,
+        ...(fb.closing_month !== undefined ? { closingMonth: fb.closing_month } : {}),
+        ...(fb.closed_months !== undefined ? { closedMonths: fb.closed_months } : {}),
+        ...(fb.closing_dates_by_month !== undefined
+          ? { closingDatesByMonth: fb.closing_dates_by_month }
+          : {}),
+      };
+    });
+  } catch {
+    return cards;
+  }
+}
+
+function stripMissingCardCols(payload: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...payload };
+  delete next["closing_month"];
+  delete next["closed_months"];
+  delete next["closing_dates_by_month"];
+  return next;
+}
 
 const fromIncome = (r: Row): Income => ({
   id: String(r["id"] ?? ""),
@@ -267,6 +333,10 @@ const fromCard = (r: Row): Card => {
     closedMonths:
       r["closed_months"] && typeof r["closed_months"] === "object"
         ? (r["closed_months"] as Record<string, boolean>)
+        : {},
+    closingDatesByMonth:
+      r["closing_dates_by_month"] && typeof r["closing_dates_by_month"] === "object"
+        ? (r["closing_dates_by_month"] as Record<string, string>)
         : {},
   };
   if (r["closing_month"] != null) card.closingMonth = String(r["closing_month"]);
@@ -366,7 +436,7 @@ async function loadData() {
         incomes: (i.data ?? []).map(fromIncome),
         bills: (b.data ?? []).map(fromBill),
         transfers: (t.data ?? []).map(fromTransfer),
-        cards: (c.data ?? []).map(fromCard),
+        cards: applyLocalCardCycleFallback((c.data ?? []).map(fromCard)),
         purchases: (p.data ?? []).map(fromPurchase),
         investments: inv.error ? state.data.investments : (inv.data ?? []).map(fromInvestment),
         wishes: w.error ? state.data.wishes : (w.data ?? []).map(fromWish),
@@ -517,13 +587,39 @@ export const actions = {
   },
   update<K extends keyof Data>(k: K, id: string, patch: Partial<Data[K][number]>) {
     set({ data: { ...state.data, [k]: (state.data[k] as { id: string }[]).map((x) => (x.id === id ? { ...x, ...patch } : x)) } });
-    persist(() => supabase.from(k).update(toDb(patch)).eq("id", id));
+    if (k === "cards") {
+      const dbPatch = toDb(patch) as Record<string, unknown>;
+      saveLocalCardCycleFallback(id, dbPatch);
+      persist(async () => {
+        const res = await supabase.from("cards").update(dbPatch).eq("id", id);
+        if (res.error && isMissingCardSchemaCol(res.error.message)) {
+          const retry = await supabase.from("cards").update(stripMissingCardCols(dbPatch)).eq("id", id);
+          return { error: retry.error };
+        }
+        return { error: res.error };
+      });
+    } else {
+      persist(() => supabase.from(k).update(toDb(patch)).eq("id", id));
+    }
   },
   remove<K extends keyof Data>(k: K, id: string) {
     const next = { ...state.data, [k]: (state.data[k] as { id: string }[]).filter((x) => x.id !== id) } as Data;
     if (k === "cards") next.purchases = next.purchases.filter((p) => p.cardId !== id);
     set({ data: next });
     persist(() => supabase.from(k).delete().eq("id", id));
+  },
+  setCardMonthClosingDate(cardId: string, month: string, closingDate: string) {
+    const card = state.data.cards.find((c) => c.id === cardId);
+    if (!card || card.kind === "meal") return;
+    const nextMap: Record<string, string> = { ...(card.closingDatesByMonth ?? {}) };
+    if (closingDate.trim()) nextMap[month] = closingDate.trim();
+    else delete nextMap[month];
+    const parsedDay = Number(closingDate.slice(8, 10));
+    const patch: Partial<Card> = {
+      closingDatesByMonth: nextMap,
+      ...(Number.isFinite(parsedDay) && parsedDay >= 1 && parsedDay <= 31 ? { closingDay: parsedDay } : {}),
+    };
+    actions.update("cards", cardId, patch);
   },
   saveCardEditable(
     cardId: string,
@@ -535,6 +631,7 @@ export const actions = {
       rechargeDay?: number | undefined;
       closingDay?: number | undefined;
       closingMonth?: string | undefined;
+      closingDatesByMonth?: Record<string, string> | undefined;
       dueDay?: number | undefined;
       last4?: string | undefined;
       closedMonths?: Record<string, boolean> | undefined;
@@ -572,7 +669,7 @@ export const actions = {
       ...(nextKind === "credit"
         ? {
             closingDay: patch.closingDay ?? currentCard.closingDay ?? 28,
-            closingMonth: patch.closingMonth !== undefined ? patch.closingMonth : currentCard.closingMonth,
+            closingDatesByMonth: patch.closingDatesByMonth ?? currentCard.closingDatesByMonth ?? {},
             dueDay: patch.dueDay ?? currentCard.dueDay ?? 10,
             cycleConfigured: true,
           }
@@ -596,40 +693,14 @@ export const actions = {
     set({ data: { ...state.data, cards: updatedCards, purchases: updatedPurchases } });
 
     const run = async () => {
-      const cardRes = await supabase.from("cards").update(toDb(cardPatch)).eq("id", cardId);
+      const cardDbPatch = toDb(cardPatch) as Record<string, unknown>;
+      saveLocalCardCycleFallback(cardId, cardDbPatch);
+      let cardRes = await supabase.from("cards").update(cardDbPatch).eq("id", cardId);
+      if (cardRes.error && isMissingCardSchemaCol(cardRes.error.message)) {
+        cardRes = await supabase.from("cards").update(stripMissingCardCols(cardDbPatch)).eq("id", cardId);
+      }
       if (cardRes.error) return { error: cardRes.error };
       if (nextKind === "credit" && options?.recalculateExisting) {
-        const targets = updatedPurchases.filter((p) => p.cardId === cardId);
-        for (const p of targets) {
-          const pRes = await supabase.from("purchases").update(toDb({ cycleMonth: p.cycleMonth })).eq("id", p.id);
-          if (pRes.error) return { error: pRes.error };
-        }
-      }
-      return { error: null };
-    };
-    persist(run);
-  },
-  updateCardCycle(cardId: string, patch: Partial<Card>, options?: { recalculateExisting?: boolean }) {
-    const nextPatch: Partial<Card> = { ...patch, cycleConfigured: true };
-    const updatedCards = state.data.cards.map((c) => (c.id === cardId ? { ...c, ...nextPatch } : c));
-    const card = updatedCards.find((c) => c.id === cardId);
-
-    const updatedPurchases =
-      card && options?.recalculateExisting
-        ? state.data.purchases.map((p) => {
-            if (p.cardId !== cardId) return p;
-            const baseDate = p.purchaseDate ?? `${p.month}-01`;
-            const preview = computePurchaseCyclePreview(card, baseDate, p.month);
-            return { ...p, cycleMonth: preview.invoiceMonth };
-          })
-        : state.data.purchases;
-
-    set({ data: { ...state.data, cards: updatedCards, purchases: updatedPurchases } });
-
-    const run = async () => {
-      const cardRes = await supabase.from("cards").update(toDb(nextPatch)).eq("id", cardId);
-      if (cardRes.error) return { error: cardRes.error };
-      if (options?.recalculateExisting) {
         const targets = updatedPurchases.filter((p) => p.cardId === cardId);
         for (const p of targets) {
           const pRes = await supabase.from("purchases").update(toDb({ cycleMonth: p.cycleMonth })).eq("id", p.id);
@@ -709,8 +780,7 @@ export const actions = {
     const p = state.data.purchases.find((x) => x.id === purchaseId);
     if (!p) return;
     if (!invoiceMonth) {
-      const refunded = !p.refunded;
-      actions.update("purchases", purchaseId, { refunded });
+      actions.update("purchases", purchaseId, { refunded: !p.refunded });
       return;
     }
     const map: Record<string, boolean> = { ...(p.refundedInstallments ?? {}) };
@@ -849,75 +919,6 @@ export const actions = {
         if (pRes.error) return { error: pRes.error };
       }
       return { error: null };
-    };
-
-    persist(run);
-  },
-  moveToPaidBill(p: Purchase, month: string) {
-    const grossPart = p.recurring ? p.amount : purchaseInstallmentInInvoiceMonth(p, p.amount, month);
-    const partAmount = Math.max(0, Math.round((grossPart - purchaseRefundInMonth(p, month)) * 100) / 100);
-    const todaySP = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Sao_Paulo",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date());
-    const debitMonth = todaySP.slice(0, 7);
-
-    const bill: Bill = {
-      id: uid(),
-      desc: !p.recurring && p.installments > 1 ? `${p.desc} (${monthDiff(purchaseBaseInvoiceMonth(p), month) + 1}/${p.installments})` : p.desc,
-      amount: partAmount,
-      category: p.category || "Outros",
-      due: todaySP,
-      paid: true,
-      installments: 1,
-      recurring: false,
-      paidMonths: { [debitMonth]: true },
-      discountsByMonth: {},
-    };
-
-    if (p.recurring) {
-      set({ data: { ...state.data, bills: [bill, ...state.data.bills] } });
-      persist(() => supabase.from("bills").insert(toDb(bill)));
-      return;
-    }
-
-    const remainingInstallments = p.installments - 1;
-    const nextPurchases = remainingInstallments <= 0
-      ? state.data.purchases.filter((x) => x.id !== p.id)
-      : state.data.purchases.map((x) => {
-          if (x.id !== p.id) return x;
-          const nextAmount = Math.max(0, Math.round((p.amount - grossPart) * 100) / 100);
-          const nextRefunds = { ...(p.refundsByMonth ?? {}) };
-          delete nextRefunds[month];
-          const nextMonth = addMonths(purchaseBaseInvoiceMonth(p), 1);
-          return {
-            ...x,
-            amount: nextAmount,
-            installments: remainingInstallments,
-            month: nextMonth,
-            cycleMonth: nextMonth,
-            refundsByMonth: nextRefunds,
-          };
-        });
-
-    set({ data: { ...state.data, bills: [bill, ...state.data.bills], purchases: nextPurchases } });
-
-    const run = async () => {
-      const ins = await supabase.from("bills").insert(toDb(bill));
-      if (ins.error) return { error: ins.error };
-      if (remainingInstallments <= 0) {
-        return await supabase.from("purchases").delete().eq("id", p.id);
-      }
-      const nextAmount = Math.max(0, Math.round((p.amount - grossPart) * 100) / 100);
-      const nextRefunds = { ...(p.refundsByMonth ?? {}) };
-      delete nextRefunds[month];
-      const nextMonth = addMonths(purchaseBaseInvoiceMonth(p), 1);
-      return await supabase
-        .from("purchases")
-        .update(toDb({ amount: nextAmount, installments: remainingInstallments, month: nextMonth, cycleMonth: nextMonth, refundsByMonth: nextRefunds }))
-        .eq("id", p.id);
     };
 
     persist(run);
@@ -1066,9 +1067,16 @@ export function cardInvoiceRefundInMonth(card: Card | undefined, month: string):
 }
 export function isInvoiceClosed(card: Card, month: string): boolean {
   if (card.kind === "meal") return false;
-  if (card.closedMonths?.[month]) return true;
-  if (card.closingMonth && month <= card.closingMonth) return true;
-  return false;
+  return Boolean(card.closedMonths?.[month]);
+}
+export function cardClosingDateInMonth(card: Card, month: string): string | undefined {
+  const byMonth = card.closingDatesByMonth?.[month];
+  if (byMonth) return byMonth;
+  if (card.closingMonth === month && card.closingDay) {
+    const day = String(Math.min(31, Math.max(1, card.closingDay))).padStart(2, "0");
+    return `${month}-${day}`;
+  }
+  return undefined;
 }
 export function cardPaidAmountInMonth(d: Data, card: Card, month: string): number {
   if (card.kind === "meal") return 0;
@@ -1368,3 +1376,4 @@ export const monthLabel = (m: string) => {
 export const CATEGORIES = ["Moradia", "Alimentação", "Transporte", "Saúde", "Lazer", "Educação", "Assinaturas", "Empréstimo", "Outros"];
 export const INVESTMENT_KINDS = ["Caixinha", "Fundo", "Tesouro / CDB", "Reserva", "Outro"];
 export { hasCycleConfigured };
+
