@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Check, CreditCard, Pencil, Plus, RotateCcw, Search, SlidersHorizontal, Trash2, Undo2 } from "lucide-react";
+import { Check, CreditCard, Lock, Pencil, Plus, RotateCcw, Search, SlidersHorizontal, Trash2, Undo2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { MonthBar, Shell, useForm } from "@/components/vn/shell";
 import { Btn, CardBox, CardLimitBar, Empty, Field, Modal } from "@/components/vn/ui";
@@ -16,8 +16,9 @@ import {
   actions,
   brl,
   cardInvoiceLineItems,
+  cardInvoiceReconciliation,
   CATEGORIES,
-  invoice,
+  isInvoiceClosed,
   isInvoicePaid,
   isMealCard,
   isPurchasePaid,
@@ -37,6 +38,18 @@ export const Route = createFileRoute("/cartoes")({
   component: () => <Shell title="Cartões"><Page /></Shell>,
 });
 
+type CardPatchPayload = {
+  name: string;
+  kind: CardKind;
+  limit: number;
+  benefitLimit: number;
+  rechargeDay?: number | undefined;
+  closingDay?: number | undefined;
+  closingMonth?: string | undefined;
+  dueDay: number;
+  last4?: string | undefined;
+};
+
 function Page() {
   const { data, month, hide, currency, rate } = useVn();
   const f = useForm();
@@ -52,16 +65,7 @@ function Page() {
   const [cardError, setCardError] = useState("");
   const [pendingCycleApply, setPendingCycleApply] = useState<{
     cardId: string;
-    patch: {
-      name: string;
-      kind: CardKind;
-      limit: number;
-      benefitLimit: number;
-      rechargeDay?: number | undefined;
-      closingDay?: number | undefined;
-      dueDay?: number | undefined;
-      last4?: string | undefined;
-    };
+    patch: CardPatchPayload;
   } | null>(null);
 
   const [adjustingMealCard, setAdjustingMealCard] = useState<Card | null>(null);
@@ -105,6 +109,7 @@ function Page() {
     const benefitLimitVal = Number(fd.get("benefitLimit") || 0);
     const rechargeDay = Number(fd.get("rechargeDay") || 1);
     const closingDay = Number(fd.get("closingDay") || 28);
+    const closingMonth = String(fd.get("closingMonth") || "").trim() || undefined;
     const dueDay = Number(fd.get("dueDay") || 10);
     const last4 = String(fd.get("last4") || "").replace(/\D/g, "").slice(0, 4);
 
@@ -123,6 +128,7 @@ function Page() {
           limit: nextBenefitLimit,
           benefitLimit: nextBenefitLimit,
           rechargeDay,
+          dueDay: editingCard.dueDay || 10,
           last4,
         },
         {
@@ -140,12 +146,13 @@ function Page() {
     const errDue = validateDay1To31(dueDay, "Dia de vencimento");
     if (errDue) return setCardError(errDue);
 
-    const payload = {
+    const payload: CardPatchPayload = {
       name,
-      kind: "credit" as CardKind,
+      kind: "credit",
       limit: toBrl(limitVal),
       benefitLimit: toBrl(Math.max(0, benefitLimitVal)),
       closingDay,
+      closingMonth,
       dueDay,
       last4,
     };
@@ -300,8 +307,9 @@ function Page() {
             const meal = isMealCard(data, c.id);
             const used = usedLimit(data, c.id, month);
             const pct = c.limit > 0 ? Math.round((used / c.limit) * 100) : 0;
-            const inv = invoice(data, c.id, month);
+            const recon = cardInvoiceReconciliation(data, c.id, month);
             const paid = isInvoicePaid(c, month, data);
+            const closed = isInvoiceClosed(c, month);
             const mealInfo = mealAvailableInMonth(data, c, month);
             const mealPct = mealInfo.budget > 0 ? Math.min(100, Math.round((mealInfo.spent / mealInfo.budget) * 100)) : 0;
             const mealAlert = mealInfo.budget > 0 && (mealInfo.spent / mealInfo.budget) > 0.9;
@@ -335,7 +343,7 @@ function Page() {
                 sub={
                   meal
                     ? `Benefício/Refeição · Recarga ${brl(mealInfo.recharge, hide)} dia ${c.rechargeDay ?? 1} · Sem fatura`
-                    : `Crédito · Fechamento dia ${c.closingDay} · Vencimento dia ${c.dueDay}${hasCycleConfigured(c) ? "" : " (sem ciclo definido)"}`
+                    : `Crédito · Fechamento dia ${c.closingDay}${c.closingMonth ? ` (${monthLabel(c.closingMonth)})` : ""} · Vencimento dia ${c.dueDay}${hasCycleConfigured(c) ? "" : " (sem ciclo definido)"}`
                 }
                 icon={<CreditCard className="h-4 w-4" />}
                 action={
@@ -349,15 +357,27 @@ function Page() {
                       <Pencil className="h-3.5 w-3.5" />Editar cartão
                     </Btn>
                     {!meal && (
-                      <button
-                        type="button"
-                        onClick={() => actions.toggleInvoicePaid(c.id, month)}
-                        className={`min-h-11 rounded-full px-3 py-1 text-[12px] font-medium ${
-                          paid ? "bg-success/15 text-success" : "bg-muted text-slate-200 hover:bg-accent"
-                        }`}
-                      >
-                        {paid ? "Fatura paga" : "Marcar fatura paga"}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => actions.toggleInvoiceClosed(c.id, month)}
+                          className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-medium ${
+                            closed ? "bg-amber-500/15 text-amber-300" : "bg-muted text-slate-200 hover:bg-accent"
+                          }`}
+                        >
+                          <Lock className="h-3.5 w-3.5" />
+                          {closed ? "Fatura fechada" : "Fechar fatura"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => actions.toggleInvoicePaid(c.id, month)}
+                          className={`min-h-11 rounded-full px-3 py-1 text-[12px] font-medium ${
+                            paid ? "bg-success/15 text-success" : "bg-muted text-slate-200 hover:bg-accent"
+                          }`}
+                        >
+                          {paid ? "Fatura paga" : "Marcar fatura paga"}
+                        </button>
+                      </>
                     )}
                   </div>
                 }
@@ -369,7 +389,18 @@ function Page() {
                       {" · "}Gasto no mês: <strong className="tabular-nums text-warning">{brl(mealInfo.spent, hide)}</strong>
                     </span>
                   ) : (
-                    <span>Fatura do ciclo: <strong className="tabular-nums text-warning">{brl(inv, hide)}</strong></span>
+                    <span>
+                      Fatura do ciclo: <strong className="tabular-nums text-warning">{brl(recon.invoiceTotal, hide)}</strong>
+                      {" · "}Soma dos itens: <strong className="tabular-nums text-slate-100">{brl(recon.itemsSum, hide)}</strong>
+                      {paid && (
+                        <>
+                          {" · "}Pago: <strong className="tabular-nums text-success">{brl(recon.paidAmount, hide)}</strong>
+                        </>
+                      )}
+                      <span className="ml-2 text-xs text-slate-400">
+                        ({recon.difference === 0 ? "sem diferença" : `dif. ${brl(recon.difference, hide)} · ${recon.differenceReason}`})
+                      </span>
+                    </span>
                   )}
                   <button
                     type="button"
@@ -445,10 +476,11 @@ function Page() {
                   <ul className="mt-3 divide-y divide-border">
                     {creditLines.map((line) => {
                       const p = line.purchase;
+                      const isSubscription = Boolean(p.recurring);
                       const refundedFull = Boolean(p.refunded);
                       const refundedInst = isInstallmentRefunded(p, month);
-                      const isEstornada = refundedFull || refundedInst || line.refundAmount > 0;
-                      const checked = line.isProjected ? false : isPurchasePaid(p, month);
+                      const isEstornada = !isSubscription && (refundedFull || refundedInst || line.refundAmount > 0);
+                      const checked = paid || isPurchasePaid(p, month);
                       const instNum = p.recurring ? 0 : monthDiff(purchaseBaseInvoiceMonth(p), month) + 1;
 
                       return (
@@ -459,9 +491,14 @@ function Page() {
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <p className="truncate font-medium text-foreground">{p.desc}</p>
-                              {line.isProjected && (
+                              {line.isProjected && !paid && (
                                 <span className="rounded-full border border-sky-500/30 bg-sky-500/15 px-2.5 py-0.5 text-[11.5px] font-medium text-sky-300">
                                   Assinatura prevista
+                                </span>
+                              )}
+                              {line.missingConfirmedInClosedMonth && (
+                                <span className="rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-[11.5px] font-medium text-amber-300">
+                                  prevista sem cobrança localizada
                                 </span>
                               )}
                               {isEstornada && (
@@ -482,66 +519,66 @@ function Page() {
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="tabular-nums mr-1 font-medium">{brl(line.amount, hide)}</span>
-                            {line.isProjected ? (
+
+                            {!isEstornada && (
+                              <button
+                                type="button"
+                                onClick={() => actions.togglePurchasePaid(p.id, month)}
+                                className={`min-h-11 rounded-full px-3 py-1 text-[12px] font-medium ${
+                                  checked ? "bg-success/15 text-success" : "bg-muted text-slate-200 hover:bg-accent"
+                                }`}
+                              >
+                                {checked ? <span className="inline-flex items-center gap-1"><Check className="h-3.5 w-3.5" />Conferida</span> : "Conferir"}
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              title={isSubscription ? "Editar assinatura" : "Editar compra e parcelas"}
+                              aria-label={isSubscription ? "Editar assinatura" : "Editar compra e parcelas"}
+                              onClick={() => openEditPurchase(p)}
+                              className="grid h-11 w-11 place-items-center rounded text-slate-300 hover:bg-accent"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+
+                            {isSubscription ? (
                               <button
                                 type="button"
                                 onClick={() => actions.remove("purchases", p.id)}
                                 className="inline-flex min-h-11 items-center gap-1 rounded-md border border-border px-3 py-1 text-[12px] text-slate-200 hover:bg-accent hover:text-destructive"
                               >
-                                <Trash2 className="h-3.5 w-3.5" />Encerrar assinatura
+                                Encerrar assinatura
+                              </button>
+                            ) : isEstornada ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (line.refundAmount > 0) actions.setPurchaseRefund(p.id, month, 0);
+                                  else actions.togglePurchaseRefund(p.id, refundedFull ? undefined : month);
+                                }}
+                                className="inline-flex min-h-11 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[12px] text-slate-200 hover:bg-accent"
+                              >
+                                <Undo2 className="h-3.5 w-3.5" />Desfazer estorno
                               </button>
                             ) : (
-                              <>
-                                {!isEstornada && (
-                                  <button
-                                    type="button"
-                                    onClick={() => actions.togglePurchasePaid(p.id, month)}
-                                    className={`min-h-11 rounded-full px-3 py-1 text-[12px] font-medium ${
-                                      checked ? "bg-success/15 text-success" : "bg-muted text-slate-200 hover:bg-accent"
-                                    }`}
-                                  >
-                                    {checked ? <span className="inline-flex items-center gap-1"><Check className="h-3.5 w-3.5" />Conferida</span> : "Conferir"}
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  title="Editar compra e parcelas"
-                                  aria-label="Editar compra e parcelas"
-                                  onClick={() => openEditPurchase(p)}
-                                  className="grid h-11 w-11 place-items-center rounded text-slate-300 hover:bg-accent"
-                                >
-                                  <Pencil className="h-4 w-4" />
-                                </button>
-                                {isEstornada ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (line.refundAmount > 0) actions.setPurchaseRefund(p.id, month, 0);
-                                      else actions.togglePurchaseRefund(p.id, refundedFull ? undefined : month);
-                                    }}
-                                    className="inline-flex min-h-11 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[12px] text-slate-200 hover:bg-accent"
-                                  >
-                                    <Undo2 className="h-3.5 w-3.5" />Desfazer estorno
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => actions.togglePurchaseRefund(p.id, p.installments > 1 ? month : undefined)}
-                                    className="inline-flex min-h-11 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[12px] text-amber-300 hover:bg-accent"
-                                  >
-                                    <RotateCcw className="h-3.5 w-3.5" />Estornar
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  aria-label="Excluir compra"
-                                  onClick={() => actions.remove("purchases", p.id)}
-                                  className="grid h-11 w-11 place-items-center rounded text-slate-300 hover:text-destructive"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </button>
-                              </>
+                              <button
+                                type="button"
+                                onClick={() => actions.togglePurchaseRefund(p.id, p.installments > 1 ? month : undefined)}
+                                className="inline-flex min-h-11 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[12px] text-amber-300 hover:bg-accent"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />Estornar
+                              </button>
                             )}
+
+                            <button
+                              type="button"
+                              aria-label={isSubscription ? "Excluir assinatura" : "Excluir compra"}
+                              onClick={() => actions.remove("purchases", p.id)}
+                              className="grid h-11 w-11 place-items-center rounded text-slate-300 hover:text-destructive"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
                           </div>
                         </li>
                       );
@@ -604,9 +641,12 @@ function Page() {
                     <input name="benefitLimit" type="number" step="0.01" min="0" defaultValue={fromBrl(editingCard.benefitLimit ?? 0)} className="vn-input" />
                   </Field>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-3">
                   <Field label="Fechamento (1–31)">
                     <input name="closingDay" type="number" min={1} max={31} defaultValue={editingCard.closingDay || 28} className="vn-input" required />
+                  </Field>
+                  <Field label="Mês fechamento">
+                    <input name="closingMonth" type="month" defaultValue={editingCard.closingMonth ?? ""} className="vn-input" />
                   </Field>
                   <Field label="Vencimento (1–31)">
                     <input name="dueDay" type="number" min={1} max={31} defaultValue={editingCard.dueDay || 10} className="vn-input" required />

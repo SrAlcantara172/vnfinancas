@@ -51,11 +51,14 @@ export type Card = {
   rechargeDay?: number | undefined;
   dueDay: number;
   closingDay?: number | undefined;
+  closingMonth?: string | undefined;
   cycleConfigured?: boolean | undefined;
   invoiceMonth?: string | undefined;
   last4?: string | undefined;
   kind?: CardKind | undefined;
   paidInvoices?: Record<string, boolean> | undefined;
+  paidAmountsByMonth?: Record<string, number> | undefined;
+  closedMonths?: Record<string, boolean> | undefined;
   mealAdjustmentsByMonth?: Record<string, number> | undefined;
   invoiceRefundsByMonth?: Record<string, number> | undefined;
 };
@@ -71,6 +74,7 @@ export type Purchase = {
   category: string;
   recurring?: boolean | undefined;
   recurringSourceId?: string | undefined;
+  recurringConfirmed?: boolean | undefined;
   refunded?: boolean | undefined;
   refundedInstallments?: Record<string, boolean> | undefined;
   installmentOverrides?: Record<string, number> | undefined;
@@ -109,6 +113,14 @@ export type CardInvoiceLineItem = {
   refundAmount: number;
   amount: number;
   isProjected: boolean;
+  missingConfirmedInClosedMonth: boolean;
+};
+export type CardInvoiceReconciliation = {
+  itemsSum: number;
+  invoiceTotal: number;
+  paidAmount: number;
+  difference: number;
+  differenceReason: string;
 };
 type User = { id: string; email: string; name: string };
 export type Currency = "BRL" | "EUR";
@@ -161,14 +173,18 @@ const COL: Record<string, string> = {
   rechargeDay: "recharge_day",
   dueDay: "due_day",
   closingDay: "closing_day",
+  closingMonth: "closing_month",
   cycleConfigured: "cycle_configured",
   invoiceMonth: "invoice_month",
   purchaseDate: "purchase_date",
   cycleMonth: "cycle_month",
   recurringSourceId: "recurring_source_id",
+  recurringConfirmed: "recurring_confirmed",
   refundedInstallments: "refunded_installments",
   installmentOverrides: "installment_overrides",
   paidInvoices: "paid_invoices",
+  paidAmountsByMonth: "paid_amounts_by_month",
+  closedMonths: "closed_months",
   mealAdjustmentsByMonth: "meal_adjustments_by_month",
   invoiceRefundsByMonth: "invoice_refunds_by_month",
   paidMonths: "paid_months",
@@ -244,7 +260,16 @@ const fromCard = (r: Row): Card => {
       r["paid_invoices"] && typeof r["paid_invoices"] === "object"
         ? (r["paid_invoices"] as Record<string, boolean>)
         : {},
+    paidAmountsByMonth:
+      r["paid_amounts_by_month"] && typeof r["paid_amounts_by_month"] === "object"
+        ? (r["paid_amounts_by_month"] as Record<string, number>)
+        : {},
+    closedMonths:
+      r["closed_months"] && typeof r["closed_months"] === "object"
+        ? (r["closed_months"] as Record<string, boolean>)
+        : {},
   };
+  if (r["closing_month"] != null) card.closingMonth = String(r["closing_month"]);
   if (r["benefit_limit"] != null) card.benefitLimit = Number(r["benefit_limit"]);
   if (r["recharge_day"] != null) card.rechargeDay = Number(r["recharge_day"]);
   if (r["invoice_month"] != null) card.invoiceMonth = String(r["invoice_month"]);
@@ -268,6 +293,7 @@ const fromPurchase = (r: Row): Purchase => {
     month: String(r["month"] ?? ""),
     category: String(r["category"] ?? "Outros"),
     recurring: Boolean(r["recurring"]),
+    recurringConfirmed: Boolean(r["recurring_confirmed"]),
     refunded: Boolean(r["refunded"]),
     refundedInstallments:
       r["refunded_installments"] && typeof r["refunded_installments"] === "object"
@@ -501,29 +527,33 @@ export const actions = {
   },
   saveCardEditable(
     cardId: string,
-    patch: {
-      name: string;
-      kind: CardKind;
-      limit: number;
-      benefitLimit: number;
+    patch: Partial<Card> & {
+      name?: string;
+      kind?: CardKind;
+      limit?: number;
+      benefitLimit?: number;
       rechargeDay?: number | undefined;
       closingDay?: number | undefined;
+      closingMonth?: string | undefined;
       dueDay?: number | undefined;
       last4?: string | undefined;
+      closedMonths?: Record<string, boolean> | undefined;
     },
     options?: { recalculateExisting?: boolean; preserveCurrentBenefitBalance?: number | undefined },
   ) {
     const currentCard = state.data.cards.find((c) => c.id === cardId);
     if (!currentCard) return;
 
+    const nextKind = patch.kind ?? currentCard.kind ?? "credit";
+    const nextBenefitLimit = patch.benefitLimit ?? currentCard.benefitLimit ?? currentCard.limit;
     const nextMealAdj = { ...(currentCard.mealAdjustmentsByMonth ?? {}) };
-    if (patch.kind === "meal" && typeof options?.preserveCurrentBenefitBalance === "number") {
+    if (nextKind === "meal" && typeof options?.preserveCurrentBenefitBalance === "number") {
       const targetAvail = options.preserveCurrentBenefitBalance;
       const tempCard: Card = {
         ...currentCard,
         kind: "meal",
-        benefitLimit: patch.benefitLimit,
-        limit: patch.benefitLimit,
+        benefitLimit: nextBenefitLimit,
+        limit: nextBenefitLimit,
       };
       const base = mealAvailableInMonth(state.data, tempCard, state.month, false);
       const diff = Math.round((targetAvail - base.available) * 100) / 100;
@@ -532,15 +562,17 @@ export const actions = {
     }
 
     const cardPatch: Partial<Card> = {
-      name: patch.name,
-      kind: patch.kind,
-      limit: patch.kind === "meal" ? patch.benefitLimit : patch.limit,
-      benefitLimit: patch.benefitLimit,
+      ...patch,
+      name: patch.name ?? currentCard.name,
+      kind: nextKind,
+      limit: nextKind === "meal" ? nextBenefitLimit : (patch.limit ?? currentCard.limit),
+      benefitLimit: nextBenefitLimit,
       mealAdjustmentsByMonth: nextMealAdj,
       ...(patch.rechargeDay !== undefined ? { rechargeDay: patch.rechargeDay } : {}),
-      ...(patch.kind === "credit"
+      ...(nextKind === "credit"
         ? {
             closingDay: patch.closingDay ?? currentCard.closingDay ?? 28,
+            closingMonth: patch.closingMonth !== undefined ? patch.closingMonth : currentCard.closingMonth,
             dueDay: patch.dueDay ?? currentCard.dueDay ?? 10,
             cycleConfigured: true,
           }
@@ -552,7 +584,7 @@ export const actions = {
     const updatedCard = updatedCards.find((c) => c.id === cardId);
 
     const updatedPurchases =
-      patch.kind === "credit" && updatedCard && options?.recalculateExisting
+      nextKind === "credit" && updatedCard && options?.recalculateExisting
         ? state.data.purchases.map((p) => {
             if (p.cardId !== cardId) return p;
             const baseDate = p.purchaseDate ?? `${p.month}-01`;
@@ -566,7 +598,7 @@ export const actions = {
     const run = async () => {
       const cardRes = await supabase.from("cards").update(toDb(cardPatch)).eq("id", cardId);
       if (cardRes.error) return { error: cardRes.error };
-      if (patch.kind === "credit" && options?.recalculateExisting) {
+      if (nextKind === "credit" && options?.recalculateExisting) {
         const targets = updatedPurchases.filter((p) => p.cardId === cardId);
         for (const p of targets) {
           const pRes = await supabase.from("purchases").update(toDb({ cycleMonth: p.cycleMonth })).eq("id", p.id);
@@ -760,14 +792,30 @@ export const actions = {
     else delete nextMap[month];
     actions.update("purchases", purchaseId, { paidMonths: nextMap });
   },
+  toggleInvoiceClosed(cardId: string, month: string) {
+    const card = state.data.cards.find((c) => c.id === cardId);
+    if (!card || card.kind === "meal") return;
+    const nextClosed: Record<string, boolean> = { ...(card.closedMonths ?? {}) };
+    if (nextClosed[month]) delete nextClosed[month];
+    else nextClosed[month] = true;
+    actions.update("cards", cardId, { closedMonths: nextClosed });
+  },
   toggleInvoicePaid(cardId: string, month: string) {
     const card = state.data.cards.find((c) => c.id === cardId);
     if (!card || card.kind === "meal") return;
     const key = `${cardId}:${month}`;
     const nextMap: Record<string, boolean> = { ...(card.paidInvoices ?? {}) };
+    const nextPaidAmounts: Record<string, number> = { ...(card.paidAmountsByMonth ?? {}) };
     const markAllPaid = !nextMap[key];
-    if (markAllPaid) nextMap[key] = true;
-    else delete nextMap[key];
+
+    if (markAllPaid) {
+      nextMap[key] = true;
+      const currentPaidTotal = invoice(state.data, cardId, month);
+      nextPaidAmounts[month] = Math.round(currentPaidTotal * 100) / 100;
+    } else {
+      delete nextMap[key];
+      delete nextPaidAmounts[month];
+    }
 
     const updatedPurchases = state.data.purchases.map((p) => {
       if (p.cardId !== cardId || purchaseGrossInMonth(p, month) <= 0) return p;
@@ -780,13 +828,20 @@ export const actions = {
     set({
       data: {
         ...state.data,
-        cards: state.data.cards.map((c) => (c.id === cardId ? { ...c, paidInvoices: nextMap } : c)),
+        cards: state.data.cards.map((c) =>
+          c.id === cardId
+            ? { ...c, paidInvoices: nextMap, paidAmountsByMonth: nextPaidAmounts }
+            : c,
+        ),
         purchases: updatedPurchases,
       },
     });
 
     const run = async () => {
-      const cardRes = await supabase.from("cards").update(toDb({ paidInvoices: nextMap })).eq("id", cardId);
+      const cardRes = await supabase
+        .from("cards")
+        .update(toDb({ paidInvoices: nextMap, paidAmountsByMonth: nextPaidAmounts }))
+        .eq("id", cardId);
       if (cardRes.error) return { error: cardRes.error };
       const targets = updatedPurchases.filter((p) => p.cardId === cardId && purchaseGrossInMonth(p, month) > 0);
       for (const p of targets) {
@@ -1009,6 +1064,25 @@ export function cardInvoiceRefundInMonth(card: Card | undefined, month: string):
   if (!Number.isFinite(raw) || raw <= 0) return 0;
   return Math.round(raw * 100) / 100;
 }
+export function isInvoiceClosed(card: Card, month: string): boolean {
+  if (card.kind === "meal") return false;
+  if (card.closedMonths?.[month]) return true;
+  if (card.closingMonth && month <= card.closingMonth) return true;
+  return false;
+}
+export function cardPaidAmountInMonth(d: Data, card: Card, month: string): number {
+  if (card.kind === "meal") return 0;
+  const recorded = card.paidAmountsByMonth?.[month];
+  if (typeof recorded === "number" && Number.isFinite(recorded) && recorded > 0) {
+    return Math.round(recorded * 100) / 100;
+  }
+  const inv = invoice(d, card.id, month);
+  const pending = invoicePending(d, card.id, month);
+  if (card.paidInvoices?.[`${card.id}:${month}`] && pending <= 0.005) {
+    return inv;
+  }
+  return Math.max(0, Math.round((inv - pending) * 100) / 100);
+}
 export function billInstallmentNum(b: Bill, month: string): number {
   const startMonth = b.due.slice(0, 7);
   const diff = monthDiff(startMonth, month);
@@ -1037,14 +1111,18 @@ function normalizePurchaseDesc(desc: string): string {
   return desc.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
+function amountsAreEquivalent(a: number, b: number): boolean {
+  return Math.abs(a - b) <= 0.05;
+}
+
 export function cardInvoiceLineItems(d: Data, cardId: string, month: string): CardInvoiceLineItem[] {
   const card = d.cards.find((c) => c.id === cardId);
   if (!card || card.kind === "meal") return [];
 
   const cardPurchases = d.purchases.filter((p) => p.cardId === cardId);
   const realItems: CardInvoiceLineItem[] = [];
-  const realKeys = new Set<string>();
   const realSourceIds = new Set<string>();
+  const realDescAmounts: Array<{ key: string; amount: number; confirmed: boolean }> = [];
 
   for (const p of cardPurchases) {
     if (p.recurring) continue;
@@ -1059,20 +1137,36 @@ export function cardInvoiceLineItems(d: Data, cardId: string, month: string): Ca
       refundAmount: refund,
       amount,
       isProjected: false,
+      missingConfirmedInClosedMonth: false,
     });
-    realKeys.add(normalizePurchaseDesc(p.desc));
     if (p.recurringSourceId) realSourceIds.add(p.recurringSourceId);
+    realDescAmounts.push({
+      key: normalizePurchaseDesc(p.desc),
+      amount: gross,
+      confirmed: Boolean(p.recurringConfirmed),
+    });
   }
 
+  const closed = isInvoiceClosed(card, month);
   const projectedItems: CardInvoiceLineItem[] = [];
+
   for (const p of cardPurchases) {
     if (!p.recurring) continue;
     const baseMonth = purchaseBaseInvoiceMonth(p);
     if (baseMonth && monthDiff(baseMonth, month) < 0) continue;
-    if (realSourceIds.has(p.id) || realKeys.has(normalizePurchaseDesc(p.desc))) continue;
     if (p.refunded || isInstallmentRefunded(p, month)) continue;
 
     const gross = Math.max(0, Number(p.amount) || 0);
+    const key = normalizePurchaseDesc(p.desc);
+    const matchedBySource = realSourceIds.has(p.id);
+    const matchedByEquivalentReal = realDescAmounts.some(
+      (r) => r.key === key && (r.confirmed || amountsAreEquivalent(r.amount, gross)),
+    );
+
+    if (matchedBySource || matchedByEquivalentReal) {
+      continue;
+    }
+
     const refund = purchaseRefundInMonth(p, month);
     const amount = Math.max(0, Math.round((gross - refund) * 100) / 100);
     projectedItems.push({
@@ -1082,10 +1176,33 @@ export function cardInvoiceLineItems(d: Data, cardId: string, month: string): Ca
       refundAmount: refund,
       amount,
       isProjected: true,
+      missingConfirmedInClosedMonth: closed,
     });
   }
 
   return [...realItems, ...projectedItems];
+}
+
+export function cardInvoiceReconciliation(d: Data, cardId: string, month: string): CardInvoiceReconciliation {
+  const card = d.cards.find((c) => c.id === cardId);
+  if (!card || card.kind === "meal") {
+    return { itemsSum: 0, invoiceTotal: 0, paidAmount: 0, difference: 0, differenceReason: "Sem fatura" };
+  }
+  const items = cardInvoiceLineItems(d, cardId, month);
+  const itemsSum = Math.round(items.reduce((acc, item) => acc + item.amount, 0) * 100) / 100;
+  const invRefund = cardInvoiceRefundInMonth(card, month);
+  const invoiceTotal = Math.max(0, Math.round((itemsSum - invRefund) * 100) / 100);
+  const paidAmount = cardPaidAmountInMonth(d, card, month);
+  const difference = Math.round((itemsSum - invoiceTotal) * 100) / 100;
+
+  let differenceReason = "Sem divergência";
+  if (invRefund > 0) {
+    differenceReason = `Estorno na fatura (-${invRefund.toFixed(2)})`;
+  } else if (items.some((x) => x.missingConfirmedInClosedMonth)) {
+    differenceReason = "Inclui prevista sem cobrança localizada em mês fechado";
+  }
+
+  return { itemsSum, invoiceTotal, paidAmount, difference, differenceReason };
 }
 
 export function isInvoicePaid(card: Card, month: string, d?: Data): boolean {
