@@ -70,6 +70,7 @@ export type Purchase = {
   cycleMonth?: string | undefined;
   category: string;
   recurring?: boolean | undefined;
+  recurringSourceId?: string | undefined;
   refunded?: boolean | undefined;
   refundedInstallments?: Record<string, boolean> | undefined;
   installmentOverrides?: Record<string, number> | undefined;
@@ -100,6 +101,14 @@ export type Data = {
   purchases: Purchase[];
   investments: Investment[];
   wishes: Wish[];
+};
+export type CardInvoiceLineItem = {
+  id: string;
+  purchase: Purchase;
+  grossAmount: number;
+  refundAmount: number;
+  amount: number;
+  isProjected: boolean;
 };
 type User = { id: string; email: string; name: string };
 export type Currency = "BRL" | "EUR";
@@ -156,6 +165,7 @@ const COL: Record<string, string> = {
   invoiceMonth: "invoice_month",
   purchaseDate: "purchase_date",
   cycleMonth: "cycle_month",
+  recurringSourceId: "recurring_source_id",
   refundedInstallments: "refunded_installments",
   installmentOverrides: "installment_overrides",
   paidInvoices: "paid_invoices",
@@ -278,6 +288,7 @@ const fromPurchase = (r: Row): Purchase => {
   };
   if (r["purchase_date"] != null) p.purchaseDate = String(r["purchase_date"]);
   if (r["cycle_month"] != null) p.cycleMonth = String(r["cycle_month"]);
+  if (r["recurring_source_id"] != null) p.recurringSourceId = String(r["recurring_source_id"]);
   return p;
 };
 
@@ -1021,21 +1032,77 @@ export function shortMonthLabel(ymStr: string): string {
 export function isMealCard(d: Data, cardId: string) {
   return d.cards.find((c) => c.id === cardId)?.kind === "meal";
 }
+
+function normalizePurchaseDesc(desc: string): string {
+  return desc.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+export function cardInvoiceLineItems(d: Data, cardId: string, month: string): CardInvoiceLineItem[] {
+  const card = d.cards.find((c) => c.id === cardId);
+  if (!card || card.kind === "meal") return [];
+
+  const cardPurchases = d.purchases.filter((p) => p.cardId === cardId);
+  const realItems: CardInvoiceLineItem[] = [];
+  const realKeys = new Set<string>();
+  const realSourceIds = new Set<string>();
+
+  for (const p of cardPurchases) {
+    if (p.recurring) continue;
+    const gross = purchaseGrossInMonth(p, month);
+    if (gross <= 0) continue;
+    const refund = purchaseRefundInMonth(p, month);
+    const amount = Math.max(0, Math.round((gross - refund) * 100) / 100);
+    realItems.push({
+      id: p.id,
+      purchase: p,
+      grossAmount: gross,
+      refundAmount: refund,
+      amount,
+      isProjected: false,
+    });
+    realKeys.add(normalizePurchaseDesc(p.desc));
+    if (p.recurringSourceId) realSourceIds.add(p.recurringSourceId);
+  }
+
+  const projectedItems: CardInvoiceLineItem[] = [];
+  for (const p of cardPurchases) {
+    if (!p.recurring) continue;
+    const baseMonth = purchaseBaseInvoiceMonth(p);
+    if (baseMonth && monthDiff(baseMonth, month) < 0) continue;
+    if (realSourceIds.has(p.id) || realKeys.has(normalizePurchaseDesc(p.desc))) continue;
+    if (p.refunded || isInstallmentRefunded(p, month)) continue;
+
+    const gross = Math.max(0, Number(p.amount) || 0);
+    const refund = purchaseRefundInMonth(p, month);
+    const amount = Math.max(0, Math.round((gross - refund) * 100) / 100);
+    projectedItems.push({
+      id: `proj:${p.id}:${month}`,
+      purchase: p,
+      grossAmount: gross,
+      refundAmount: refund,
+      amount,
+      isProjected: true,
+    });
+  }
+
+  return [...realItems, ...projectedItems];
+}
+
 export function isInvoicePaid(card: Card, month: string, d?: Data): boolean {
   if (card.kind === "meal") return false;
   if (card.paidInvoices?.[`${card.id}:${month}`]) return true;
   if (!d) return false;
-  const items = d.purchases.filter((p) => p.cardId === card.id && purchaseGrossInMonth(p, month) > 0);
-  return items.length > 0 && items.every((p) => isPurchasePaid(p, month));
+  const items = cardInvoiceLineItems(d, card.id, month).filter((item) => !item.isProjected && item.grossAmount > 0);
+  return items.length > 0 && items.every((item) => isPurchasePaid(item.purchase, month));
 }
 export function invoicePending(d: Data, cardId: string, month: string): number {
   const card = d.cards.find((c) => c.id === cardId);
   if (!card || card.kind === "meal") return 0;
   if (card.paidInvoices?.[`${card.id}:${month}`]) return 0;
   const refund = cardInvoiceRefundInMonth(card, month);
-  const rawPending = d.purchases
-    .filter((p) => p.cardId === cardId && !isPurchasePaid(p, month))
-    .reduce((s, p) => s + installmentIn(p, month), 0);
+  const rawPending = cardInvoiceLineItems(d, cardId, month)
+    .filter((item) => item.isProjected || !isPurchasePaid(item.purchase, month))
+    .reduce((sum, item) => sum + item.amount, 0);
   return Math.max(0, Math.round((rawPending - refund) * 100) / 100);
 }
 export function installmentIn(p: Purchase, month: string) {
@@ -1044,17 +1111,12 @@ export function installmentIn(p: Purchase, month: string) {
   return Math.max(0, Math.round((gross - purchaseRefundInMonth(p, month)) * 100) / 100);
 }
 export function invoice(d: Data, cardId: string | null, month: string) {
-  const purchasesSum = d.purchases
-    .filter((p) => {
-      if (isMealCard(d, p.cardId)) return false;
-      return !cardId || p.cardId === cardId;
-    })
-    .reduce((s, p) => s + installmentIn(p, month), 0);
-
-  const refundsSum = d.cards
-    .filter((c) => c.kind !== "meal" && (!cardId || c.id === cardId))
-    .reduce((s, c) => s + cardInvoiceRefundInMonth(c, month), 0);
-
+  const targetCards = d.cards.filter((c) => c.kind !== "meal" && (!cardId || c.id === cardId));
+  const purchasesSum = targetCards.reduce(
+    (sum, c) => sum + cardInvoiceLineItems(d, c.id, month).reduce((acc, item) => acc + item.amount, 0),
+    0,
+  );
+  const refundsSum = targetCards.reduce((s, c) => s + cardInvoiceRefundInMonth(c, month), 0);
   return Math.max(0, Math.round((purchasesSum - refundsSum) * 100) / 100);
 }
 export function mealSpentInMonth(d: Data, cardId: string, month: string) {
@@ -1101,28 +1163,39 @@ export function mealAvailableInMonth(
 export function usedLimit(d: Data, cardId: string, month: string) {
   const card = d.cards.find((c) => c.id === cardId);
   if (!card || card.kind === "meal") return 0;
-  const grossUsed = d.purchases.filter((p) => p.cardId === cardId).reduce((s, p) => {
-    if (p.refunded) return s;
-    if (p.recurring) {
-      if (isPurchasePaid(p, month) || isInstallmentRefunded(p, month)) return s;
-      return s + Math.max(0, Math.round((p.amount - purchaseRefundInMonth(p, month)) * 100) / 100);
-    }
-    const start = purchaseBaseInvoiceMonth(p);
-    let t = 0;
-    for (let i = 0; i < p.installments; i++) {
-      const instMonth = addMonths(start, i);
-      if (isPurchasePaid(p, instMonth) || isInstallmentRefunded(p, instMonth)) continue;
-      if (monthDiff(month, instMonth) >= 0) {
-        const part = purchaseInstallmentInInvoiceMonth(p, p.amount, instMonth);
-        const ref = instMonth === month ? purchaseRefundInMonth(p, month) : 0;
-        t += Math.max(0, part - ref);
+
+  const currentItems = cardInvoiceLineItems(d, cardId, month);
+  const projectedIds = new Set(
+    currentItems.filter((item) => item.isProjected).map((item) => item.purchase.id),
+  );
+  const currentMonthOpen = currentItems
+    .filter((item) => item.isProjected || !isPurchasePaid(item.purchase, month))
+    .reduce((sum, item) => sum + item.amount, 0);
+
+  const futureInstallments = d.purchases
+    .filter((p) => p.cardId === cardId && !p.refunded && !p.recurring)
+    .reduce((sum, p) => {
+      const start = purchaseBaseInvoiceMonth(p);
+      let t = 0;
+      for (let i = 0; i < p.installments; i++) {
+        const instMonth = addMonths(start, i);
+        if (monthDiff(month, instMonth) <= 0) continue;
+        if (isPurchasePaid(p, instMonth) || isInstallmentRefunded(p, instMonth)) continue;
+        t += purchaseInstallmentInInvoiceMonth(p, p.amount, instMonth);
       }
-    }
-    return s + Math.min(t, purchaseRemainingLimitBrl(p, p.amount));
-  }, 0);
+      return sum + Math.min(t, purchaseRemainingLimitBrl(p, p.amount));
+    }, 0);
+
+  const futureRecurring = d.purchases
+    .filter((p) => p.cardId === cardId && !p.refunded && p.recurring && !projectedIds.has(p.id))
+    .reduce((sum, p) => {
+      const start = purchaseBaseInvoiceMonth(p);
+      if (monthDiff(start, month) < 0) return sum;
+      return sum + Math.max(0, Number(p.amount) || 0);
+    }, 0);
 
   const invoiceRefund = cardInvoiceRefundInMonth(card, month);
-  return Math.max(0, Math.round((grossUsed - invoiceRefund) * 100) / 100);
+  return Math.max(0, Math.round((currentMonthOpen + futureInstallments + futureRecurring - invoiceRefund) * 100) / 100);
 }
 export function summary(d: Data, month: string) {
   const income = d.incomes.filter((i) => incomeInMonth(i, month)).reduce((s, i) => s + i.amount, 0);

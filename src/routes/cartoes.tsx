@@ -8,7 +8,6 @@ import {
   hasCycleConfigured,
   isInstallmentRefunded,
   purchaseBaseInvoiceMonth,
-  purchaseInstallmentInInvoiceMonth,
   validateDay1To31,
   validateInstallments,
   validatePositiveAmount,
@@ -16,12 +15,14 @@ import {
 import {
   actions,
   brl,
+  cardInvoiceLineItems,
   CATEGORIES,
   invoice,
   isInvoicePaid,
   isMealCard,
   isPurchasePaid,
   mealAvailableInMonth,
+  monthDiff,
   monthLabel,
   toBrl,
   usedLimit,
@@ -264,6 +265,8 @@ function Page() {
     ? computePurchaseCyclePreview(previewCard, pDate || `${month}-01`, month)
     : null;
 
+  const q = search.trim().toLowerCase();
+
   return (
     <>
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
@@ -274,7 +277,7 @@ function Page() {
         <div className="flex flex-wrap items-center gap-3">
           <MonthBar />
           <Btn onClick={() => f.open("card")}><Plus className="h-4 w-4" />Novo cartão</Btn>
-          <Btn variant="ghost" onClick={() => f.open("purchase")}><Plus className="h-4 w-4" />Nova compra</Btn>
+          <Btn variant="secondary" onClick={() => f.open("purchase")}><Plus className="h-4 w-4" />Nova compra</Btn>
         </div>
       </div>
 
@@ -303,16 +306,27 @@ function Page() {
             const mealPct = mealInfo.budget > 0 ? Math.min(100, Math.round((mealInfo.spent / mealInfo.budget) * 100)) : 0;
             const mealAlert = mealInfo.budget > 0 && (mealInfo.spent / mealInfo.budget) > 0.9;
 
-            const purchases = data.purchases.filter((p) => {
-              if (p.cardId !== c.id) return false;
-              const q = search.trim().toLowerCase();
-              if (q && !p.desc.toLowerCase().includes(q) && !p.category.toLowerCase().includes(q)) return false;
-              if (categoryFilter !== "all" && p.category !== categoryFilter) return false;
-              const activeVal = purchaseInstallmentInInvoiceMonth(p, p.amount, month);
-              const isRefundedHere = isInstallmentRefunded(p, month);
-              const isOriginCycle = purchaseBaseInvoiceMonth(p) === month;
-              return activeVal > 0 || (isRefundedHere && isOriginCycle) || (meal && p.month === month);
-            });
+            const creditLines = meal
+              ? []
+              : cardInvoiceLineItems(data, c.id, month).filter((line) => {
+                  const p = line.purchase;
+                  if (q && !p.desc.toLowerCase().includes(q) && !p.category.toLowerCase().includes(q)) return false;
+                  if (categoryFilter !== "all" && p.category !== categoryFilter) return false;
+                  return true;
+                });
+
+            const mealPurchases = meal
+              ? data.purchases.filter((p) => {
+                  if (p.cardId !== c.id) return false;
+                  if (q && !p.desc.toLowerCase().includes(q) && !p.category.toLowerCase().includes(q)) return false;
+                  if (categoryFilter !== "all" && p.category !== categoryFilter) return false;
+                  const isRefundedHere = isInstallmentRefunded(p, month);
+                  const isOriginCycle = purchaseBaseInvoiceMonth(p) === month;
+                  return isOriginCycle || (isRefundedHere && isOriginCycle) || p.month === month;
+                })
+              : [];
+
+            const hasRows = meal ? mealPurchases.length > 0 : creditLines.length > 0;
 
             return (
               <CardBox
@@ -338,7 +352,7 @@ function Page() {
                       <button
                         type="button"
                         onClick={() => actions.toggleInvoicePaid(c.id, month)}
-                        className={`min-h-9 rounded-full px-3 py-1 text-[12px] font-medium ${
+                        className={`min-h-11 rounded-full px-3 py-1 text-[12px] font-medium ${
                           paid ? "bg-success/15 text-success" : "bg-muted text-slate-200 hover:bg-accent"
                         }`}
                       >
@@ -360,7 +374,7 @@ function Page() {
                   <button
                     type="button"
                     onClick={() => actions.remove("cards", c.id)}
-                    className="inline-flex items-center gap-1 text-slate-300 hover:text-destructive"
+                    className="inline-flex min-h-11 items-center gap-1 px-2 text-slate-300 hover:text-destructive"
                   >
                     <Trash2 className="h-3.5 w-3.5" />Remover cartão
                   </button>
@@ -385,25 +399,22 @@ function Page() {
                   )
                 )}
 
-                {purchases.length === 0 ? (
+                {!hasRows ? (
                   <div className="mt-3"><Empty>Nenhuma compra neste ciclo/filtro.</Empty></div>
-                ) : (
+                ) : meal ? (
                   <ul className="mt-3 divide-y divide-border">
-                    {purchases.map((p) => {
+                    {mealPurchases.map((p) => {
                       const refundedFull = Boolean(p.refunded);
                       const refundedInst = isInstallmentRefunded(p, month);
                       const isEstornada = refundedFull || refundedInst;
-                      const checked = isPurchasePaid(p, month);
-                      const instValue = purchaseInstallmentInInvoiceMonth(p, p.amount, month);
-
                       return (
                         <li
                           key={p.id}
-                          className={`flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm ${isEstornada ? "opacity-70" : checked ? "opacity-80" : ""}`}
+                          className={`flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm ${isEstornada ? "opacity-70" : ""}`}
                         >
-                          <div>
+                          <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
-                              <p className="font-medium text-foreground">{p.desc}</p>
+                              <p className="truncate font-medium text-foreground">{p.desc}</p>
                               {isEstornada && (
                                 <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[12px] font-medium text-amber-300">
                                   Estornada
@@ -413,58 +424,124 @@ function Page() {
                             <p className="text-[13px] text-slate-300">
                               {p.category}
                               {p.purchaseDate ? ` · compra ${p.purchaseDate}` : ""}
-                              {!meal && p.installments > 1 ? ` · ${p.installments}x · total ${brl(p.amount, hide)}` : ""}
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="tabular-nums mr-1 font-medium">
-                              {brl(isEstornada ? p.amount / Math.max(1, p.installments) : instValue || p.amount, hide)}
-                            </span>
-                            {!meal && !isEstornada && (
-                              <button
-                                type="button"
-                                onClick={() => actions.togglePurchasePaid(p.id, month)}
-                                className={`min-h-9 rounded-full px-2.5 py-1 text-[12px] font-medium ${
-                                  checked ? "bg-success/15 text-success" : "bg-muted text-slate-200 hover:bg-accent"
-                                }`}
-                              >
-                                {checked ? <span className="inline-flex items-center gap-1"><Check className="h-3.5 w-3.5" />Conferida</span> : "Conferir"}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              title="Editar compra e parcelas"
-                              aria-label="Editar compra e parcelas"
-                              onClick={() => openEditPurchase(p)}
-                              className="grid h-9 w-9 place-items-center rounded text-slate-300 hover:bg-accent"
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </button>
-                            {isEstornada ? (
-                              <button
-                                type="button"
-                                onClick={() => actions.togglePurchaseRefund(p.id, refundedFull ? undefined : month)}
-                                className="inline-flex min-h-9 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[12px] text-slate-200 hover:bg-accent"
-                              >
-                                <Undo2 className="h-3.5 w-3.5" />Desfazer estorno
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => actions.togglePurchaseRefund(p.id, !meal && p.installments > 1 ? month : undefined)}
-                                className="inline-flex min-h-9 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[12px] text-amber-300 hover:bg-accent"
-                              >
-                                <RotateCcw className="h-3.5 w-3.5" />Estornar
-                              </button>
-                            )}
+                            <span className="tabular-nums mr-1 font-medium">{brl(p.amount, hide)}</span>
                             <button
                               type="button"
                               aria-label="Excluir compra"
                               onClick={() => actions.remove("purchases", p.id)}
-                              className="grid h-9 w-9 place-items-center rounded text-slate-300 hover:text-destructive"
+                              className="grid h-11 w-11 place-items-center rounded text-slate-300 hover:text-destructive"
                             >
                               <Trash2 className="h-4 w-4" />
                             </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <ul className="mt-3 divide-y divide-border">
+                    {creditLines.map((line) => {
+                      const p = line.purchase;
+                      const refundedFull = Boolean(p.refunded);
+                      const refundedInst = isInstallmentRefunded(p, month);
+                      const isEstornada = refundedFull || refundedInst || line.refundAmount > 0;
+                      const checked = line.isProjected ? false : isPurchasePaid(p, month);
+                      const instNum = p.recurring ? 0 : monthDiff(purchaseBaseInvoiceMonth(p), month) + 1;
+
+                      return (
+                        <li
+                          key={line.id}
+                          className={`flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm ${isEstornada ? "opacity-70" : checked ? "opacity-80" : ""}`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="truncate font-medium text-foreground">{p.desc}</p>
+                              {line.isProjected && (
+                                <span className="rounded-full border border-sky-500/30 bg-sky-500/15 px-2.5 py-0.5 text-[11.5px] font-medium text-sky-300">
+                                  Assinatura prevista
+                                </span>
+                              )}
+                              {isEstornada && (
+                                <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[12px] font-medium text-amber-300">
+                                  Estornada
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[13px] text-slate-300">
+                              {p.category}
+                              {p.purchaseDate ? ` · compra ${p.purchaseDate}` : ""}
+                              {p.recurring
+                                ? " · mensal"
+                                : p.installments > 1
+                                  ? ` · parcela ${instNum}/${p.installments} · total ${brl(p.amount, hide)}`
+                                  : ""}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="tabular-nums mr-1 font-medium">{brl(line.amount, hide)}</span>
+                            {line.isProjected ? (
+                              <button
+                                type="button"
+                                onClick={() => actions.remove("purchases", p.id)}
+                                className="inline-flex min-h-11 items-center gap-1 rounded-md border border-border px-3 py-1 text-[12px] text-slate-200 hover:bg-accent hover:text-destructive"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />Encerrar assinatura
+                              </button>
+                            ) : (
+                              <>
+                                {!isEstornada && (
+                                  <button
+                                    type="button"
+                                    onClick={() => actions.togglePurchasePaid(p.id, month)}
+                                    className={`min-h-11 rounded-full px-3 py-1 text-[12px] font-medium ${
+                                      checked ? "bg-success/15 text-success" : "bg-muted text-slate-200 hover:bg-accent"
+                                    }`}
+                                  >
+                                    {checked ? <span className="inline-flex items-center gap-1"><Check className="h-3.5 w-3.5" />Conferida</span> : "Conferir"}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  title="Editar compra e parcelas"
+                                  aria-label="Editar compra e parcelas"
+                                  onClick={() => openEditPurchase(p)}
+                                  className="grid h-11 w-11 place-items-center rounded text-slate-300 hover:bg-accent"
+                                >
+                                  <Pencil className="h-4 w-4" />
+                                </button>
+                                {isEstornada ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (line.refundAmount > 0) actions.setPurchaseRefund(p.id, month, 0);
+                                      else actions.togglePurchaseRefund(p.id, refundedFull ? undefined : month);
+                                    }}
+                                    className="inline-flex min-h-11 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[12px] text-slate-200 hover:bg-accent"
+                                  >
+                                    <Undo2 className="h-3.5 w-3.5" />Desfazer estorno
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => actions.togglePurchaseRefund(p.id, p.installments > 1 ? month : undefined)}
+                                    className="inline-flex min-h-11 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[12px] text-amber-300 hover:bg-accent"
+                                  >
+                                    <RotateCcw className="h-3.5 w-3.5" />Estornar
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  aria-label="Excluir compra"
+                                  onClick={() => actions.remove("purchases", p.id)}
+                                  className="grid h-11 w-11 place-items-center rounded text-slate-300 hover:text-destructive"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </>
+                            )}
                           </div>
                         </li>
                       );
