@@ -6,18 +6,14 @@ import {
   Landmark,
   Plus,
   Receipt,
-  Sparkles,
-  TrendingUp,
   Wallet,
 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
-  BalanceOverTimeAreaCard,
-  CategoryRankingBars,
+  CategoryExpensesCard,
+  categoryColor,
   IncomeVsExpensesChart,
-  WhereMoneyWentDonut,
-  type BalanceSeriesPoint,
-  type CategorySlice,
+  type CategoryBreakdownItem,
   type SixMonthBarPoint,
 } from "@/components/vn/dashboard-charts";
 import { MonthBar, Shell, useForm } from "@/components/vn/shell";
@@ -30,7 +26,6 @@ import {
   Kpi,
   Modal,
   PaidBadge,
-  Progress,
   RowActionsMenu,
 } from "@/components/vn/ui";
 import {
@@ -77,9 +72,7 @@ import {
   toBrl,
   transferDiscountInMonth,
   transferEffectiveAmount,
-  transferEndMonth,
   transferInstallmentNum,
-  transferRemainingAmount,
   usedLimit,
   useVn,
   type Bill,
@@ -98,15 +91,7 @@ export const Route = createFileRoute("/")({
   ),
 });
 
-const CATEGORY_COLORS = [
-  "#38bdf8",
-  "#10b981",
-  "#f59e0b",
-  "#a78bfa",
-  "#fb7185",
-  "#2dd4bf",
-  "#94a3b8",
-];
+const SCOPE_LABEL = "contas, faturas e transferências (sem metas, reserva e benefício)";
 
 function collectMonths(data: Data, currentMonth: string, startMonth: string): string[] {
   const months = new Set<string>([currentMonth, startMonth]);
@@ -149,8 +134,7 @@ function buildMonthFlow(data: Data, m: string): MonthlyBalanceFlow {
   const paidCards = creditCards.reduce((acc, c) => {
     const inv = invoice(data, c.id, m);
     const pending = invoicePending(data, c.id, m);
-    const paidPart = Math.max(0, Math.round((inv - pending) * 100) / 100);
-    return acc + paidPart;
+    return acc + Math.max(0, Math.round((inv - pending) * 100) / 100);
   }, 0);
 
   return {
@@ -178,6 +162,7 @@ function Dashboard() {
   const anchor = loadBalanceAnchor(incomeMonths, month);
 
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [showAllCards, setShowAllCards] = useState(false);
   const [adjustments, setAdjustments] = useState<Record<string, MonthBalanceAdjustment>>(() =>
     loadBalanceAdjustments(),
   );
@@ -227,22 +212,14 @@ function Dashboard() {
     ? transfers.filter((t) => (t.category || "Outros") === selectedCategory)
     : transfers;
 
-  const byCat = CATEGORIES.map((cat) => {
-    const fromBills = bills.filter((b) => b.category === cat).reduce((acc, b) => acc + billEffectiveAmount(b, month), 0);
-    const fromTransfers = transfers
-      .filter((t) => (t.category || "Outros") === cat)
-      .reduce((acc, t) => acc + transferEffectiveAmount(t, month), 0);
-    const fromCards = data.purchases
-      .filter((p) => !isMealCard(data, p.cardId) && p.category === cat)
-      .reduce((acc, p) => acc + installmentIn(p, month), 0);
-    return { cat, total: fromBills + fromTransfers + fromCards };
-  })
-    .filter((x) => x.total > 0)
-    .sort((a, b) => b.total - a.total);
-  const maxCat = byCat[0]?.total ?? 1;
+  const reconciledExpenses = Math.round((s.billsTotal + s.cards + s.transfersTotal) * 100) / 100;
+  const hasPending = s.pendingTotal > 0.005;
 
-  const categorySlices: CategorySlice[] = useMemo(() => {
+  const categoryItems: CategoryBreakdownItem[] = useMemo(() => {
     const prevMonth = addMonths(month, -1);
+    const prevSummary = summary(data, prevMonth);
+    const prevHasAny = prevSummary.billsTotal + prevSummary.cards + prevSummary.transfersTotal > 0;
+
     return CATEGORIES.map((cat, idx) => {
       const curBills = bills
         .filter((b) => b.category === cat)
@@ -266,14 +243,15 @@ function Dashboard() {
 
       return {
         category: cat,
-        total: curBills + curTr + curCards,
-        prevTotal: prevBills + prevTr + prevCards,
-        color: CATEGORY_COLORS[idx % CATEGORY_COLORS.length]!,
+        total: Math.round((curBills + curTr + curCards) * 100) / 100,
+        prevTotal: Math.round((prevBills + prevTr + prevCards) * 100) / 100,
+        prevIsPartial: prevHasAny && prevMonth < anchor.startMonth,
+        color: categoryColor(cat, idx),
       };
     })
       .filter((x) => x.total > 0)
       .sort((a, b) => b.total - a.total);
-  }, [data, bills, transfers, month]);
+  }, [data, bills, transfers, month, anchor.startMonth]);
 
   const sixMonthPoints: SixMonthBarPoint[] = useMemo(() => {
     return [-4, -3, -2, -1, 0, 1].map((offset) => {
@@ -282,28 +260,13 @@ function Dashboard() {
       return {
         month: m,
         income: ms.income,
-        expenses: ms.expenses + ms.transfersTotal,
+        expenses: ms.billsTotal + ms.cards + ms.transfersTotal,
         isCurrent: offset === 0,
         isProjected: offset > 0,
         beforeStart: m < anchor.startMonth,
       };
     });
   }, [data, month, anchor.startMonth]);
-
-  const balanceSeries: BalanceSeriesPoint[] = useMemo(() => {
-    return [-4, -3, -2, -1, 0].map((offset) => {
-      const m = addMonths(month, offset);
-      const mMonths = collectMonths(data, m, anchor.startMonth);
-      const mFlows = mMonths.map((mm) => buildMonthFlow(data, mm));
-      const res = computeCarryOverChain(mFlows, anchor, adjustments, m);
-      return {
-        month: m,
-        balance: res.accumulatedUntilHere,
-        isSelected: offset === 0,
-        beforeStart: res.beforeStartMonth,
-      };
-    });
-  }, [data, month, anchor, adjustments]);
 
   function openCarryModal() {
     const current = carry.manualAdjustment ? carry.manualAdjustment.manualOpeningBalance : carry.autoOpeningBalance;
@@ -387,7 +350,7 @@ function Dashboard() {
 
   const openingTone = semanticAmountTone(carry.openingBalance);
   const currentTone = semanticAmountTone(carry.currentFreeBalance);
-  const projectedTone = semanticAmountTone(carry.projectedFreeBalance);
+  const visibleCreditCards = showAllCards ? creditCards : creditCards.slice(0, 2);
 
   return (
     <>
@@ -413,135 +376,89 @@ function Dashboard() {
         </div>
       </div>
 
-      <CardBox
-        title="Saldo que veio do mês passado"
-        sub={
-          carry.beforeStartMonth
-            ? `Mês anterior à data-base (${monthLabel(carry.startMonth)}) — não conta metas, reserva e benefício`
-            : carry.manualAdjustment
-              ? `Ajuste manual (${carry.manualAdjustment.note}) · Não conta metas, reserva e benefício`
-              : "Não conta metas, reserva e benefício"
-        }
-        icon={<Landmark className="h-4 w-4" />}
-        className="mb-6"
-        action={
-          <Btn variant="ghost" onClick={openCarryModal}>
-            Ajustar saldo anterior
-          </Btn>
-        }
-      >
-        <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-          <div className="rounded-xl border border-border/70 bg-muted/25 p-3">
-            <p className="text-[12px] text-slate-400">
-              {carry.isStartMonth ? "Saldo inicial do mês" : "Saldo que veio do mês passado"}
-            </p>
-            <p
-              className={`mt-1 tabular-nums text-base font-semibold ${
-                openingTone === "bad" ? "text-destructive" : openingTone === "ok" ? "text-success" : "text-foreground"
-              }`}
-            >
-              {money(carry.openingBalance, carry.openingBalance > 0)}
-            </p>
-          </div>
-          <div className="rounded-xl border border-border/70 bg-muted/25 p-3">
-            <p className="text-[12px] text-slate-400">Rendas do mês</p>
-            <p className="mt-1 tabular-nums text-base font-semibold text-foreground">{money(s.income)}</p>
-          </div>
-          <div className="rounded-xl border border-border/70 bg-muted/25 p-3">
-            <p className="text-[12px] text-slate-400">Pago / enviado no mês</p>
-            <p className="mt-1 tabular-nums text-base font-semibold text-foreground">{money(carry.realizedOut)}</p>
-          </div>
-          <div className="rounded-xl border border-border bg-muted/50 p-3">
-            <p className="text-[12px] text-slate-300">Saldo livre atual</p>
-            <p
-              className={`mt-1 tabular-nums text-base font-semibold ${
-                currentTone === "bad" ? "text-destructive" : currentTone === "ok" ? "text-success" : "text-foreground"
-              }`}
-            >
-              {money(carry.currentFreeBalance)}
-            </p>
-          </div>
-        </div>
-      </CardBox>
-
-      <section className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* 1. Topo único */}
+      <section className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <Kpi
-          label="Rendas do mês"
+          label="Saldo que veio do mês passado"
+          value={money(carry.openingBalance, carry.openingBalance > 0)}
+          hint={
+            carry.beforeStartMonth
+              ? `Antes da base (${monthLabel(carry.startMonth)})`
+              : carry.manualAdjustment
+                ? `Ajuste manual (${carry.manualAdjustment.note})`
+                : carry.isStartMonth
+                  ? "Saldo inicial da base"
+                  : "Encadeado do mês anterior"
+          }
+          tone={openingTone}
+          icon={<Landmark className="h-4 w-4" />}
+        />
+        <Kpi
+          label="Rendas"
           value={money(s.income)}
           hint={`${incomes.length} ${incomes.length === 1 ? "fonte ativa" : "fontes ativas"}`}
           icon={<Wallet className="h-4 w-4" />}
         />
         <Kpi
-          label="Despesas do mês"
-          value={money(s.expenses)}
-          hint={`Contas ${money(s.billsTotal)} · Faturas ${money(s.cards)}`}
-          tone="warning"
+          label="Pago/enviado"
+          value={money(carry.realizedOut)}
+          hint={`Total previsto: ${money(reconciledExpenses)}`}
           icon={<Receipt className="h-4 w-4" />}
+        />
+        <Kpi
+          label="Falta pagar"
+          value={money(s.pendingTotal)}
+          hint={hasPending ? "Contas, faturas e transferências" : "Tudo quitado no mês"}
+          tone={hasPending ? "warning" : "ok"}
+          icon={<ArrowLeftRight className="h-4 w-4" />}
         />
         <Kpi
           label="Saldo livre atual"
           value={money(carry.currentFreeBalance)}
-          hint={`Pago/enviado: ${money(carry.realizedOut)}`}
+          hint={
+            hasPending
+              ? "Sem metas, reserva e benefício"
+              : "Sem pendências · sem duplicar projetado"
+          }
           tone={currentTone}
           icon={<Landmark className="h-4 w-4" />}
         />
-        <Kpi
-          label="Saldo projetado do mês"
-          value={money(carry.projectedFreeBalance)}
-          hint={`Falta pagar: ${money(s.pendingTotal)}`}
-          tone={projectedTone}
-          icon={<TrendingUp className="h-4 w-4" />}
+      </section>
+
+      <div className="mb-6 flex justify-end">
+        <Btn variant="ghost" onClick={openCarryModal}>
+          Ajustar saldo anterior
+        </Btn>
+      </div>
+
+      {/* 2. Seção Gráficos: 2 cards lado a lado */}
+      <section aria-label="Gráficos" className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <IncomeVsExpensesChart
+          points={sixMonthPoints}
+          scopeLabel={SCOPE_LABEL}
+          reconciledTotal={reconciledExpenses}
+          hide={hide}
+          currency={currency}
+          rate={rate}
+        />
+        <CategoryExpensesCard
+          items={categoryItems}
+          reconciledTotal={reconciledExpenses}
+          realizedTotal={carry.realizedOut}
+          scopeLabel={SCOPE_LABEL}
+          selectedCategory={selectedCategory}
+          onSelectCategory={setSelectedCategory}
+          hide={hide}
+          currency={currency}
+          rate={rate}
         />
       </section>
 
+      {/* 3. Listas: Contas, Transferências, Cartões (colapsado com "ver todos") */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="space-y-4 lg:col-span-7">
           <CardBox
-            title="Rendas"
-            sub="Entradas do mês"
-            icon={<Wallet className="h-4 w-4" />}
-            action={
-              <button
-                type="button"
-                onClick={() => f.open("income")}
-                className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2.5 text-[13px] text-primary hover:bg-accent"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Adicionar
-              </button>
-            }
-          >
-            {incomes.length === 0 ? (
-              <Empty
-                icon={<Wallet className="h-5 w-5" />}
-                title="Sem rendas neste mês"
-                action={
-                  <Btn variant="ghost" onClick={() => f.open("income")}>
-                    Adicionar renda
-                  </Btn>
-                }
-              >
-                Cadastre sua entrada para acompanhar o saldo.
-              </Empty>
-            ) : (
-              <ul className="divide-y divide-border">
-                {incomes.map((i) => (
-                  <li key={i.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">{i.desc}</p>
-                      <p className="text-[12px] text-slate-400">
-                        {isRecurringIncome(i) ? "Recorrente (mensal)" : `Referente a ${monthLabel(i.month)}`}
-                      </p>
-                    </div>
-                    <span className="tabular-nums shrink-0 font-semibold text-foreground">{money(i.amount)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </CardBox>
-
-          <CardBox
-            title="Contas e assinaturas"
+            title="Contas"
             sub={
               selectedCategory
                 ? `Filtro: ${selectedCategory} · ${visibleBills.filter((b) => isBillPaid(b, month)).length} de ${visibleBills.length} pagas`
@@ -586,6 +503,10 @@ function Dashboard() {
                     <li key={b.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: categoryColor(b.category) }}
+                          />
                           <p className="truncate font-medium">{b.desc}</p>
                           {paid && <PaidBadge label="Pago" />}
                         </div>
@@ -633,7 +554,7 @@ function Dashboard() {
           </CardBox>
 
           <CardBox
-            title="Transferências e pessoas"
+            title="Transferências"
             sub={
               visibleTransfers.length === 0
                 ? selectedCategory
@@ -723,19 +644,28 @@ function Dashboard() {
               </ul>
             )}
           </CardBox>
-
-          <IncomeVsExpensesChart points={sixMonthPoints} hide={hide} currency={currency} rate={rate} />
         </div>
 
         <div className="space-y-4 lg:col-span-5">
           <CardBox
-            title="Cartões e benefícios"
+            title="Cartões"
             sub={totalLimit > 0 ? `Crédito usado: ${money(totalUsed)} de ${money(totalLimit)}` : "Não conta metas, reserva e benefício"}
             icon={<CreditCard className="h-4 w-4" />}
             action={
-              <Link to="/cartoes" className="inline-flex min-h-11 items-center px-2.5 text-[13px] text-primary hover:underline">
-                Gerenciar
-              </Link>
+              <div className="flex items-center gap-1">
+                {creditCards.length > 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllCards((v) => !v)}
+                    className="inline-flex min-h-11 items-center px-2 text-[13px] text-slate-300 hover:text-foreground"
+                  >
+                    {showAllCards ? "Recolher" : `Ver todos (${creditCards.length})`}
+                  </button>
+                )}
+                <Link to="/cartoes" className="inline-flex min-h-11 items-center px-2 text-[13px] text-primary hover:underline">
+                  Gerenciar
+                </Link>
+              </div>
             }
           >
             {creditCards.length === 0 && mealCards.length === 0 ? (
@@ -756,7 +686,7 @@ function Dashboard() {
                   <>
                     <CardLimitBar usedLabel={money(totalUsed)} limitLabel={money(totalLimit)} pct={limitPct} />
                     <div className="space-y-2.5">
-                      {creditCards.map((c) => {
+                      {visibleCreditCards.map((c) => {
                         const inv = invoice(data, c.id, month);
                         const pending = invoicePending(data, c.id, month);
                         const invRefund = Number(c.invoiceRefundsByMonth?.[month] ?? 0);
@@ -873,58 +803,49 @@ function Dashboard() {
             )}
           </CardBox>
 
-          <CardBox title="Gastos por categoria" sub="Distribuição no mês" icon={<Sparkles className="h-4 w-4" />}>
-            {byCat.length === 0 ? (
-              <Empty icon={<Sparkles className="h-5 w-5" />} title="Sem gastos no mês">
-                As categorias aparecem com novos lançamentos.
+          <CardBox
+            title="Rendas"
+            sub="Entradas do mês"
+            icon={<Wallet className="h-4 w-4" />}
+            action={
+              <button
+                type="button"
+                onClick={() => f.open("income")}
+                className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2.5 text-[13px] text-primary hover:bg-accent"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Adicionar
+              </button>
+            }
+          >
+            {incomes.length === 0 ? (
+              <Empty
+                icon={<Wallet className="h-5 w-5" />}
+                title="Sem rendas neste mês"
+                action={
+                  <Btn variant="ghost" onClick={() => f.open("income")}>
+                    Adicionar renda
+                  </Btn>
+                }
+              >
+                Cadastre sua entrada para acompanhar o saldo.
               </Empty>
             ) : (
-              <div className="space-y-3">
-                {byCat.map((x) => (
-                  <button
-                    key={x.cat}
-                    type="button"
-                    onClick={() => setSelectedCategory(selectedCategory === x.cat ? null : x.cat)}
-                    className={`block w-full rounded-xl p-1.5 text-left transition ${
-                      selectedCategory === x.cat ? "bg-primary/10 ring-1 ring-primary/40" : "hover:bg-muted/40"
-                    }`}
-                  >
-                    <div className="mb-1 flex justify-between text-[13px]">
-                      <span className="truncate text-slate-200">{x.cat}</span>
-                      <span className="tabular-nums text-slate-300">{money(x.total)}</span>
+              <ul className="divide-y divide-border">
+                {incomes.map((i) => (
+                  <li key={i.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{i.desc}</p>
+                      <p className="text-[12px] text-slate-400">
+                        {isRecurringIncome(i) ? "Recorrente (mensal)" : `Referente a ${monthLabel(i.month)}`}
+                      </p>
                     </div>
-                    <Progress pct={(x.total / maxCat) * 100} />
-                  </button>
+                    <span className="tabular-nums shrink-0 font-semibold text-foreground">{money(i.amount)}</span>
+                  </li>
                 ))}
-              </div>
+              </ul>
             )}
           </CardBox>
-        </div>
-      </section>
-
-      <section className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="lg:col-span-5">
-          <WhereMoneyWentDonut
-            slices={categorySlices}
-            selectedCategory={selectedCategory}
-            onSelectCategory={setSelectedCategory}
-            hide={hide}
-            currency={currency}
-            rate={rate}
-          />
-        </div>
-        <div className="lg:col-span-4">
-          <BalanceOverTimeAreaCard points={balanceSeries} hide={hide} currency={currency} rate={rate} />
-        </div>
-        <div className="lg:col-span-3">
-          <CategoryRankingBars
-            slices={categorySlices}
-            selectedCategory={selectedCategory}
-            onSelectCategory={setSelectedCategory}
-            hide={hide}
-            currency={currency}
-            rate={rate}
-          />
         </div>
       </section>
 
