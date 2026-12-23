@@ -1,13 +1,29 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeftRight, CheckCircle2, Clock, CreditCard, PiggyBank, Receipt, TrendingUp, Wallet } from "lucide-react";
-import { useState } from "react";
+import {
+  ArrowLeftRight,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  PiggyBank,
+  Receipt,
+  SlidersHorizontal,
+  TrendingUp,
+  Wallet,
+} from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { MonthBar, Shell, useForm } from "@/components/vn/shell";
-import { CardBox, Empty, Kpi, Progress } from "@/components/vn/ui";
+import { Btn, CardBox, Empty, Field, Kpi, Modal, Progress } from "@/components/vn/ui";
 import {
   CategoryBreakdownCard,
   categoryColor,
   type CategoryBreakdownItem,
 } from "@/components/vn/dashboard-charts";
+import {
+  computeMonthCarryover,
+  loadCarryoverSettings,
+  saveCarryoverSettings,
+  type CarryoverSettings,
+} from "@/lib/carryover";
 import {
   addMonths,
   billEffectiveAmount,
@@ -20,9 +36,11 @@ import {
   isTransferDone,
   monthLabel,
   summary,
+  toBrl,
   transferEffectiveAmount,
   transferInstallmentNum,
   useVn,
+  type Bill,
   type Data,
 } from "@/lib/vn-store";
 
@@ -38,6 +56,45 @@ type MonthFlowRow = {
   projectedIncome: number;
   projectedExpenses: number;
 };
+
+function todayIsoInSP(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function getBillsBarTone(bills: Bill[], month: string): {
+  tone: "ok" | "warning" | "bad";
+  label: string;
+} {
+  const active = bills.filter((b) => billInstallmentNum(b, month) > 0);
+  const pending = active.filter((b) => !isBillPaid(b, month));
+  if (pending.length === 0) {
+    return { tone: "ok", label: "Tudo pago" };
+  }
+
+  const today = todayIsoInSP();
+  const hasOverdue = pending.some((b) => b.due && b.due < today);
+  if (hasOverdue) {
+    return { tone: "bad", label: "Há conta vencida" };
+  }
+
+  const hasDueSoon = pending.some((b) => {
+    if (!b.due || !b.due.startsWith(month)) return false;
+    const dueDay = Number(b.due.slice(8, 10));
+    const todayDay = today.startsWith(month) ? Number(today.slice(8, 10)) : 1;
+    return dueDay - todayDay <= 3;
+  });
+
+  if (hasDueSoon) {
+    return { tone: "warning", label: "Vencimento próximo" };
+  }
+
+  return { tone: "ok", label: "Em dia" };
+}
 
 function buildMonthFlow(data: Data, m: string): MonthFlowRow {
   const s = summary(data, m);
@@ -118,11 +175,34 @@ function buildCategoryBreakdown(data: Data, m: string): CategoryBreakdownItem[] 
 function Page() {
   const { data, month, hide, currency, rate } = useVn();
   const f = useForm();
+  const sym = currency === "EUR" ? "€" : "R$";
+  const fromBrl = (v: number) => Number((currency === "EUR" ? v / rate : v).toFixed(2));
+
   const [flowMode, setFlowMode] = useState<"realized" | "projected">("realized");
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [carryoverSettings, setCarryoverSettings] = useState<CarryoverSettings>(() =>
+    loadCarryoverSettings(),
+  );
+  const [openingModalOpen, setOpeningModalOpen] = useState(false);
+
+  useEffect(() => {
+    saveCarryoverSettings(carryoverSettings);
+  }, [carryoverSettings]);
 
   const s = summary(data, month);
+  const carryover = useMemo(
+    () => computeMonthCarryover(data, month, carryoverSettings),
+    [data, month, carryoverSettings],
+  );
+
   const ratio = s.income > 0 ? Math.round(((s.expenses + s.transfersTotal) / s.income) * 100) : 0;
+  const isJanuary = month.endsWith("-01");
+  const cameFromLabel = isJanuary
+    ? "Veio de dezembro"
+    : `Veio de ${carryover.prevMonthLabel}`;
+
+  const billsTone = getBillsBarTone(data.bills, month);
+  const billsPct = s.billsTotal > 0 ? Math.round((s.billsPaid / s.billsTotal) * 100) : 100;
 
   const flows = [-2, -1, 0, 1, 2, 3].map((offset) => buildMonthFlow(data, addMonths(month, offset)));
   const maxFlow = Math.max(
@@ -139,15 +219,43 @@ function Page() {
   const pendingBills = data.bills.filter((b) => billInstallmentNum(b, month) > 0 && !isBillPaid(b, month));
   const pendingTransfers = data.transfers.filter((t) => transferInstallmentNum(t, month) > 0 && !isTransferDone(t, month));
 
+  const freeIsAlert = carryover.freeTotal < 0;
+  const expectedAfterCarryover = Math.round((carryover.carriedFromPrev + s.expectedInAccount) * 100) / 100;
+
+  function saveOpeningForm(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    const baseMonth = String(fd.get("baseMonth") || carryoverSettings.baseMonth).trim();
+    const rawAdj = Number(String(fd.get("manualAdjustment") || "0").replace(",", "."));
+    const adjBrl = Number.isFinite(rawAdj) ? toBrl(rawAdj) : 0;
+
+    setCarryoverSettings((prev) => ({
+      baseMonth: /^\d{4}-\d{2}$/.test(baseMonth) ? baseMonth : prev.baseMonth,
+      manualOpeningByMonth: {
+        ...prev.manualOpeningByMonth,
+        [month]: adjBrl,
+      },
+    }));
+    setOpeningModalOpen(false);
+  }
+
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
-        <div>
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-2xl font-semibold">Visão geral</h1>
           <p className="text-[13.5px] text-slate-300">Resumo de {monthLabel(month)}.</p>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <MonthBar />
+          <button
+            type="button"
+            onClick={() => setOpeningModalOpen(true)}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 py-2 text-[13px] font-medium text-slate-200 hover:bg-accent"
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            Saldo inicial
+          </button>
           <button
             type="button"
             onClick={() => f.open("income")}
@@ -164,32 +272,54 @@ function Page() {
           value={brl(s.income, hide)}
           icon={<TrendingUp className="h-4 w-4" />}
           hint="Entradas do mês"
+          glow="green"
         />
         <Kpi
           label="Despesas + transf."
           value={brl(s.expenses + s.transfersTotal, hide)}
           icon={<Receipt className="h-4 w-4" />}
           hint={`${ratio}% da renda`}
+          glow={ratio > 100 ? "amber" : "green"}
         />
         <Kpi
           label="Pago / enviado"
           value={brl(s.paidOutTotal, hide)}
           icon={<CheckCircle2 className="h-4 w-4" />}
           hint={`Pendente: ${brl(s.pendingTotal + s.transfersPending, hide)}`}
+          glow="green"
         />
         <Kpi
           label="Saldo livre"
-          value={brl(s.free, hide)}
+          value={brl(carryover.freeTotal, hide)}
+          tone={freeIsAlert ? "warning" : "neutral"}
+          glow={freeIsAlert ? "amber" : "green"}
           icon={<Wallet className="h-4 w-4" />}
-          hint={`Previsto em conta: ${brl(s.expectedInAccount, hide)}`}
+          hint={
+            carryover.hasPrevBalance
+              ? `${brl(carryover.carriedFromPrev, hide)} que veio do mês passado + ${brl(carryover.currentMonthResult, hide)} deste mês`
+              : "Só deste mês, sem saldo anterior"
+          }
+          footer={
+            <div className="space-y-0.5 text-[11.5px]">
+              {carryover.hasPrevBalance && (
+                <p className="text-emerald-300/90">
+                  {cameFromLabel}: {brl(carryover.carriedFromPrev, hide)}
+                </p>
+              )}
+              <p className="text-slate-400">
+                Previsto em conta: {brl(expectedAfterCarryover, hide)}
+              </p>
+            </div>
+          }
         />
       </div>
 
       <div className="mb-6 grid gap-4 lg:grid-cols-3">
-        <div className="lg:col-span-2">
+        <div className="min-w-0 lg:col-span-2">
           <CardBox
             title="Fluxo mensal"
             sub={flowMode === "realized" ? "Entradas vs. pago/enviado" : "Entradas vs. previsto"}
+            glow="green"
             action={
               <div className="inline-flex rounded-xl border border-border bg-muted/60 p-0.5">
                 <button
@@ -227,7 +357,7 @@ function Page() {
                       isCurrent ? "border-primary/50 bg-primary/10" : "border-border/60 bg-muted/30"
                     }`}
                   >
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium text-foreground">{monthLabel(row.month)}</span>
                       <span className="tabular-nums text-slate-300">
                         Entradas {brl(inc, hide)} · Saídas {brl(exp, hide)}
@@ -247,26 +377,30 @@ function Page() {
             </div>
           </CardBox>
         </div>
-        <CategoryBreakdownCard
-          items={categoryItems}
-          reconciledTotal={reconciledCategoryTotal}
-          scopeLabel="contas, cartões e transferências"
-          selectedCategory={selectedCategory}
-          onSelectCategory={setSelectedCategory}
-          hide={hide}
-          currency={currency}
-          rate={rate}
-        />
+
+        <div className="min-w-0 overflow-hidden rounded-2xl bg-[radial-gradient(ellipse_190px_115px_at_100%_0%,rgba(16,185,129,0.14),transparent_72%)]">
+          <CategoryBreakdownCard
+            items={categoryItems}
+            reconciledTotal={reconciledCategoryTotal}
+            scopeLabel="contas, cartões e transferências"
+            selectedCategory={selectedCategory}
+            onSelectCategory={setSelectedCategory}
+            hide={hide}
+            currency={currency}
+            rate={rate}
+          />
+        </div>
       </div>
 
       <div className="mb-6 grid gap-4 md:grid-cols-3">
         <CardBox
           title="Contas a pagar"
-          sub={`${pendingBills.length} pendente(s) em ${monthLabel(month)}`}
+          sub={`${pendingBills.length} pendente(s) · ${billsTone.label}`}
           icon={<Clock className="h-4 w-4" />}
+          glow={billsTone.tone === "bad" ? "amber" : "green"}
           action={<Link to="/contas" className="text-xs font-medium text-primary hover:underline">Ver contas</Link>}
         >
-          <Progress pct={s.billsTotal > 0 ? Math.round((s.billsPaid / s.billsTotal) * 100) : 100} />
+          <Progress pct={billsPct} tone={billsTone.tone} />
           <p className="mt-2 text-xs text-slate-300">
             Pago: <strong className="text-success">{brl(s.billsPaid, hide)}</strong> · Total:{" "}
             <strong className="text-foreground">{brl(s.billsTotal, hide)}</strong>
@@ -277,6 +411,7 @@ function Page() {
           title="Cartões de crédito"
           sub={`Fatura total de ${monthLabel(month)}`}
           icon={<CreditCard className="h-4 w-4" />}
+          glow={s.cardsPending > 0 ? "amber" : "green"}
           action={<Link to="/cartoes" className="text-xs font-medium text-primary hover:underline">Ver cartões</Link>}
         >
           <p className="text-lg font-semibold tabular-nums text-warning">{brl(invoice(data, null, month), hide)}</p>
@@ -290,6 +425,7 @@ function Page() {
           title="Transferências e caixinhas"
           sub={`${pendingTransfers.length} pendente(s)`}
           icon={<ArrowLeftRight className="h-4 w-4" />}
+          glow="green"
           action={<Link to="/transferencias" className="text-xs font-medium text-primary hover:underline">Ver transf.</Link>}
         >
           <p className="text-lg font-semibold tabular-nums text-foreground">{brl(s.transfersTotal, hide)}</p>
@@ -305,6 +441,45 @@ function Page() {
           <Empty>Cadastre receitas, contas ou cartões para acompanhar seu fluxo mensal.</Empty>
         </CardBox>
       )}
+
+      <Modal
+        open={openingModalOpen}
+        onClose={() => setOpeningModalOpen(false)}
+        title="Saldo inicial e data-base"
+      >
+        <form onSubmit={saveOpeningForm} className="space-y-3">
+          <Field label="Mês base do encadeamento (YYYY-MM)">
+            <input
+              name="baseMonth"
+              type="month"
+              defaultValue={carryoverSettings.baseMonth}
+              className="vn-input"
+              required
+            />
+          </Field>
+          <Field label={`Ajuste manual de entrada para ${monthLabel(month)} (${sym})`}>
+            <input
+              name="manualAdjustment"
+              type="number"
+              step="0.01"
+              defaultValue={fromBrl(carryoverSettings.manualOpeningByMonth[month] ?? 0)}
+              className="vn-input"
+            />
+          </Field>
+          <p className="text-xs text-slate-400">
+            Exemplo: se dezembro de 2026 fechou com R$ 706,93 e a base é 2026-12, janeiro de 2027 exibe automaticamente{" "}
+            <strong className="text-slate-200">Veio de dezembro: R$ 706,93</strong> somado ao resultado de janeiro.
+          </p>
+          <div className="flex gap-2 pt-2">
+            <Btn type="button" variant="ghost" onClick={() => setOpeningModalOpen(false)} className="flex-1">
+              Cancelar
+            </Btn>
+            <Btn type="submit" className="flex-1">
+              Salvar
+            </Btn>
+          </div>
+        </form>
+      </Modal>
 
       {f.modal}
     </>

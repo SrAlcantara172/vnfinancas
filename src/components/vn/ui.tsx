@@ -1,6 +1,17 @@
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import type { ReactNode } from "react";
 
+export type SurfaceGlow = "none" | "green" | "amber";
+export type ProgressTone = "auto" | "ok" | "warning" | "bad";
+
+const GLOW_CLASS: Record<SurfaceGlow, string> = {
+  none: "",
+  green:
+    "bg-[radial-gradient(ellipse_190px_115px_at_100%_0%,rgba(16,185,129,0.14),transparent_72%)]",
+  amber:
+    "bg-[radial-gradient(ellipse_190px_115px_at_100%_0%,rgba(245,158,11,0.15),transparent_72%)]",
+};
+
 export function Logo({ className = "h-8 w-8" }: { className?: string }) {
   return (
     <span
@@ -17,6 +28,7 @@ export function CardBox({
   sub,
   icon,
   action,
+  glow = "none",
   children,
   className = "",
 }: {
@@ -24,11 +36,14 @@ export function CardBox({
   sub?: string;
   icon?: ReactNode;
   action?: ReactNode;
+  glow?: SurfaceGlow;
   children: ReactNode;
   className?: string;
 }) {
   return (
-    <section className={`rounded-2xl border border-border bg-card p-5 ${className}`}>
+    <section
+      className={`relative overflow-hidden rounded-2xl border border-border bg-card p-5 ${GLOW_CLASS[glow]} ${className}`}
+    >
       <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {icon && (
@@ -53,13 +68,17 @@ export function Kpi({
   value,
   hint,
   tone = "neutral",
+  glow = "none",
   icon,
+  footer,
 }: {
   label: string;
   value: string;
   hint?: string;
   tone?: "neutral" | "ok" | "warning" | "bad";
+  glow?: SurfaceGlow;
   icon?: ReactNode;
+  footer?: ReactNode;
 }) {
   const toneClass =
     tone === "ok"
@@ -71,7 +90,9 @@ export function Kpi({
           : "text-foreground";
 
   return (
-    <div className="rounded-2xl border border-border bg-card p-4">
+    <div
+      className={`relative overflow-hidden rounded-2xl border border-border bg-card p-4 ${GLOW_CLASS[glow]}`}
+    >
       <div className="flex items-center justify-between gap-2 text-[12.5px] text-slate-400">
         <span className="truncate">{label}</span>
         {icon && (
@@ -80,15 +101,36 @@ export function Kpi({
           </span>
         )}
       </div>
-      <p className={`mt-2 tabular-nums text-2xl font-semibold tracking-tight ${toneClass}`}>{value}</p>
-      {hint && <p className="mt-1 truncate text-[12px] text-slate-400">{hint}</p>}
+      <p className={`mt-2 break-words tabular-nums text-2xl font-semibold tracking-tight ${toneClass}`}>
+        {value}
+      </p>
+      {hint && <p className="mt-1 break-words text-[12px] leading-snug text-slate-400">{hint}</p>}
+      {footer && <div className="mt-1.5">{footer}</div>}
     </div>
   );
 }
 
-export function Progress({ pct }: { pct: number }) {
+export function Progress({
+  pct,
+  tone = "auto",
+}: {
+  pct: number;
+  tone?: ProgressTone;
+}) {
   const safe = Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0));
-  const color = safe > 90 ? "bg-destructive" : safe >= 75 ? "bg-amber-400" : "bg-sky-400";
+  const color =
+    tone === "ok"
+      ? "bg-emerald-500"
+      : tone === "warning"
+        ? "bg-amber-400"
+        : tone === "bad"
+          ? "bg-destructive"
+          : safe > 90
+            ? "bg-destructive"
+            : safe >= 75
+              ? "bg-amber-400"
+              : "bg-sky-400";
+
   return (
     <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
       <div className={`h-full rounded-full transition-all ${color}`} style={{ width: `${safe}%` }} />
