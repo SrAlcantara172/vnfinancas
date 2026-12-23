@@ -50,6 +50,7 @@ import {
   billEndMonth,
   billInstallmentNum,
   billRemainingAmount,
+  cardInvoiceLineItems,
   CATEGORIES,
   incomeInMonth,
   installmentIn,
@@ -230,9 +231,14 @@ function Dashboard() {
       const curTr = transfers
         .filter((t) => (t.category || "Outros") === cat)
         .reduce((a, t) => a + transferEffectiveAmount(t, month), 0);
-      const curCards = data.purchases
-        .filter((p) => !isMealCard(data, p.cardId) && p.category === cat)
-        .reduce((a, p) => a + installmentIn(p, month), 0);
+      const curCards = creditCards.reduce(
+        (sum, c) =>
+          sum +
+          cardInvoiceLineItems(data, c.id, month)
+            .filter((item) => item.purchase.category === cat)
+            .reduce((a, item) => a + item.amount, 0),
+        0,
+      );
 
       const prevBills = data.bills
         .filter((b) => billInstallmentNum(b, prevMonth) > 0 && b.category === cat)
@@ -254,7 +260,7 @@ function Dashboard() {
     })
       .filter((x) => x.total > 0)
       .sort((a, b) => b.total - a.total);
-  }, [data, bills, transfers, month, anchor.startMonth]);
+  }, [data, bills, transfers, creditCards, month, anchor.startMonth]);
 
   function openCarryModal() {
     const current = carry.manualAdjustment ? carry.manualAdjustment.manualOpeningBalance : carry.autoOpeningBalance;
@@ -583,11 +589,8 @@ function Dashboard() {
                         const invRefund = Number(c.invoiceRefundsByMonth?.[month] ?? 0);
                         const paid = isInvoicePaid(c, month, data);
                         const isExpanded = Boolean(expandedCards[c.id]);
-                        const cardPurchases = data.purchases.filter(
-                          (p) =>
-                            p.cardId === c.id &&
-                            (p.recurring || purchaseGrossInMonth(p, month) > 0) &&
-                            (!selectedCategory || p.category === selectedCategory),
+                        const cardItems = cardInvoiceLineItems(data, c.id, month).filter(
+                          (item) => !selectedCategory || item.purchase.category === selectedCategory,
                         );
 
                         return (
@@ -601,7 +604,7 @@ function Dashboard() {
                               </div>
                               <div className="flex shrink-0 items-center gap-1.5">
                                 <span className="tabular-nums font-semibold text-foreground">{money(inv)}</span>
-                                {cardPurchases.length > 0 && (
+                                {cardItems.length > 0 && (
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -609,7 +612,7 @@ function Dashboard() {
                                     }
                                     className="inline-flex min-h-11 items-center gap-1 rounded-xl border border-border/70 px-2.5 text-xs text-slate-200 hover:bg-accent"
                                   >
-                                    <span>Ver compras ({cardPurchases.length})</span>
+                                    <span>Ver compras ({cardItems.length})</span>
                                     {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                                   </button>
                                 )}
@@ -625,24 +628,26 @@ function Dashboard() {
                               Fechamento dia {c.closingDay ?? 28} · Vence dia {c.dueDay}
                               {!paid && pending > 0 && ` · Falta ${money(pending)}`}
                             </p>
-                            {isExpanded && cardPurchases.length > 0 && (
+                            {isExpanded && cardItems.length > 0 && (
                               <ul className="mt-2.5 space-y-1.5 border-t border-border/60 pt-2">
-                                {cardPurchases.map((p) => {
-                                  const checked = isPurchasePaid(p, month);
-                                  const grossPart = p.recurring ? p.amount : purchaseGrossInMonth(p, month);
-                                  const pRefund = purchaseRefundInMonth(p, month);
-                                  const partAmount = Math.max(0, Math.round((grossPart - pRefund) * 100) / 100);
+                                {cardItems.map((item) => {
+                                  const p = item.purchase;
+                                  const checked = item.isProjected ? false : isPurchasePaid(p, month);
+                                  const partAmount = item.amount;
                                   const instNum = p.recurring ? 0 : monthDiff(purchaseBaseInvoiceMonth(p), month) + 1;
                                   return (
-                                    <li key={p.id} className="flex items-center justify-between gap-2 text-[12.5px]">
+                                    <li key={item.id} className="flex items-center justify-between gap-2 text-[12.5px]">
                                       <button
                                         type="button"
-                                        onClick={() => actions.togglePurchasePaid(p.id, month)}
-                                        className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left hover:bg-accent/60"
+                                        disabled={item.isProjected}
+                                        onClick={() => !item.isProjected && actions.togglePurchasePaid(p.id, month)}
+                                        className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left hover:bg-accent/60 disabled:cursor-default disabled:hover:bg-transparent"
                                       >
                                         <span
                                           className={`grid h-5 w-5 shrink-0 place-items-center rounded border ${
-                                            checked ? "border-emerald-500 bg-emerald-500/20 text-emerald-300" : "border-border text-transparent"
+                                            checked
+                                              ? "border-emerald-500 bg-emerald-500/20 text-emerald-300"
+                                              : "border-border text-transparent"
                                           }`}
                                         >
                                           <Check className="h-3 w-3" />
@@ -651,15 +656,22 @@ function Dashboard() {
                                           {p.desc}
                                           {p.recurring ? " (mensal)" : p.installments > 1 ? ` (${instNum}/${p.installments})` : ""}
                                         </span>
+                                        {item.isProjected && (
+                                          <span className="shrink-0 rounded-full border border-sky-500/30 bg-sky-500/15 px-2 py-0.5 text-[10.5px] font-medium text-sky-300">
+                                            Assinatura prevista
+                                          </span>
+                                        )}
                                       </button>
                                       <div className="flex shrink-0 items-center gap-1">
                                         <span className="tabular-nums text-slate-200">{money(partAmount)}</span>
-                                        <RowActionsMenu
-                                          items={[
-                                            { label: pRefund > 0 ? "Editar estorno" : "Estornar", onClick: () => openPurchaseRefund(p) },
-                                            { label: "Abater na conta corrente", onClick: () => setMoveModal({ purchase: p, partAmount }) },
-                                          ]}
-                                        />
+                                        {!item.isProjected && (
+                                          <RowActionsMenu
+                                            items={[
+                                              { label: item.refundAmount > 0 ? "Editar estorno" : "Estornar", onClick: () => openPurchaseRefund(p) },
+                                              { label: "Abater na conta corrente", onClick: () => setMoveModal({ purchase: p, partAmount }) },
+                                            ]}
+                                          />
+                                        )}
                                       </div>
                                     </li>
                                   );
