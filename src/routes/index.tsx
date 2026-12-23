@@ -10,7 +10,16 @@ import {
   TrendingUp,
   Wallet,
 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  BalanceOverTimeAreaCard,
+  CategoryRankingBars,
+  IncomeVsExpensesChart,
+  WhereMoneyWentDonut,
+  type BalanceSeriesPoint,
+  type CategorySlice,
+  type SixMonthBarPoint,
+} from "@/components/vn/dashboard-charts";
 import { MonthBar, Shell, useForm } from "@/components/vn/shell";
 import {
   Btn,
@@ -89,6 +98,16 @@ export const Route = createFileRoute("/")({
   ),
 });
 
+const CATEGORY_COLORS = [
+  "#38bdf8",
+  "#10b981",
+  "#f59e0b",
+  "#a78bfa",
+  "#fb7185",
+  "#2dd4bf",
+  "#94a3b8",
+];
+
 function collectMonths(data: Data, currentMonth: string, startMonth: string): string[] {
   const months = new Set<string>([currentMonth, startMonth]);
   for (const i of data.incomes) if (i.month) months.add(i.month);
@@ -100,7 +119,8 @@ function collectMonths(data: Data, currentMonth: string, startMonth: string): st
   }
   const sorted = Array.from(months).filter((m) => /^\d{4}-\d{2}$/.test(m)).sort();
   const minM = sorted[0] ?? startMonth;
-  const maxM = currentMonth > (sorted[sorted.length - 1] ?? currentMonth) ? currentMonth : (sorted[sorted.length - 1] ?? currentMonth);
+  const lastSorted = sorted[sorted.length - 1] ?? currentMonth;
+  const maxM = currentMonth > lastSorted ? currentMonth : lastSorted;
 
   const expanded = new Set<string>(sorted);
   let cursor = minM;
@@ -157,6 +177,7 @@ function Dashboard() {
   const incomeMonths = data.incomes.map((i) => i.month).filter((m): m is string => Boolean(m));
   const anchor = loadBalanceAnchor(incomeMonths, month);
 
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [adjustments, setAdjustments] = useState<Record<string, MonthBalanceAdjustment>>(() =>
     loadBalanceAdjustments(),
   );
@@ -201,6 +222,11 @@ function Dashboard() {
   const totalUsed = creditCards.reduce((acc, c) => acc + usedLimit(data, c.id, month), 0);
   const limitPct = totalLimit > 0 ? Math.round((totalUsed / totalLimit) * 100) : 0;
 
+  const visibleBills = selectedCategory ? bills.filter((b) => b.category === selectedCategory) : bills;
+  const visibleTransfers = selectedCategory
+    ? transfers.filter((t) => (t.category || "Outros") === selectedCategory)
+    : transfers;
+
   const byCat = CATEGORIES.map((cat) => {
     const fromBills = bills.filter((b) => b.category === cat).reduce((acc, b) => acc + billEffectiveAmount(b, month), 0);
     const fromTransfers = transfers
@@ -214,6 +240,70 @@ function Dashboard() {
     .filter((x) => x.total > 0)
     .sort((a, b) => b.total - a.total);
   const maxCat = byCat[0]?.total ?? 1;
+
+  const categorySlices: CategorySlice[] = useMemo(() => {
+    const prevMonth = addMonths(month, -1);
+    return CATEGORIES.map((cat, idx) => {
+      const curBills = bills
+        .filter((b) => b.category === cat)
+        .reduce((a, b) => a + billEffectiveAmount(b, month), 0);
+      const curTr = transfers
+        .filter((t) => (t.category || "Outros") === cat)
+        .reduce((a, t) => a + transferEffectiveAmount(t, month), 0);
+      const curCards = data.purchases
+        .filter((p) => !isMealCard(data, p.cardId) && p.category === cat)
+        .reduce((a, p) => a + installmentIn(p, month), 0);
+
+      const prevBills = data.bills
+        .filter((b) => billInstallmentNum(b, prevMonth) > 0 && b.category === cat)
+        .reduce((a, b) => a + billEffectiveAmount(b, prevMonth), 0);
+      const prevTr = data.transfers
+        .filter((t) => transferInstallmentNum(t, prevMonth) > 0 && (t.category || "Outros") === cat)
+        .reduce((a, t) => a + transferEffectiveAmount(t, prevMonth), 0);
+      const prevCards = data.purchases
+        .filter((p) => !isMealCard(data, p.cardId) && p.category === cat)
+        .reduce((a, p) => a + installmentIn(p, prevMonth), 0);
+
+      return {
+        category: cat,
+        total: curBills + curTr + curCards,
+        prevTotal: prevBills + prevTr + prevCards,
+        color: CATEGORY_COLORS[idx % CATEGORY_COLORS.length]!,
+      };
+    })
+      .filter((x) => x.total > 0)
+      .sort((a, b) => b.total - a.total);
+  }, [data, bills, transfers, month]);
+
+  const sixMonthPoints: SixMonthBarPoint[] = useMemo(() => {
+    return [-4, -3, -2, -1, 0, 1].map((offset) => {
+      const m = addMonths(month, offset);
+      const ms = summary(data, m);
+      return {
+        month: m,
+        income: ms.income,
+        expenses: ms.expenses + ms.transfersTotal,
+        isCurrent: offset === 0,
+        isProjected: offset > 0,
+        beforeStart: m < anchor.startMonth,
+      };
+    });
+  }, [data, month, anchor.startMonth]);
+
+  const balanceSeries: BalanceSeriesPoint[] = useMemo(() => {
+    return [-4, -3, -2, -1, 0].map((offset) => {
+      const m = addMonths(month, offset);
+      const mMonths = collectMonths(data, m, anchor.startMonth);
+      const mFlows = mMonths.map((mm) => buildMonthFlow(data, mm));
+      const res = computeCarryOverChain(mFlows, anchor, adjustments, m);
+      return {
+        month: m,
+        balance: res.accumulatedUntilHere,
+        isSelected: offset === 0,
+        beforeStart: res.beforeStartMonth,
+      };
+    });
+  }, [data, month, anchor, adjustments]);
 
   function openCarryModal() {
     const current = carry.manualAdjustment ? carry.manualAdjustment.manualOpeningBalance : carry.autoOpeningBalance;
@@ -452,7 +542,11 @@ function Dashboard() {
 
           <CardBox
             title="Contas e assinaturas"
-            sub={`${bills.filter((b) => isBillPaid(b, month)).length} de ${bills.length} pagas`}
+            sub={
+              selectedCategory
+                ? `Filtro: ${selectedCategory} · ${visibleBills.filter((b) => isBillPaid(b, month)).length} de ${visibleBills.length} pagas`
+                : `${bills.filter((b) => isBillPaid(b, month)).length} de ${bills.length} pagas`
+            }
             icon={<Receipt className="h-4 w-4" />}
             action={
               <Link to="/contas" className="inline-flex min-h-11 items-center px-2.5 text-[13px] text-primary hover:underline">
@@ -460,21 +554,27 @@ function Dashboard() {
               </Link>
             }
           >
-            {bills.length === 0 ? (
+            {visibleBills.length === 0 ? (
               <Empty
                 icon={<Receipt className="h-5 w-5" />}
-                title="Nenhuma conta neste mês"
+                title={selectedCategory ? `Sem contas em ${selectedCategory}` : "Nenhuma conta neste mês"}
                 action={
-                  <Btn variant="ghost" onClick={() => f.open("bill")}>
-                    Nova conta
-                  </Btn>
+                  selectedCategory ? (
+                    <Btn variant="ghost" onClick={() => setSelectedCategory(null)}>
+                      Limpar filtro
+                    </Btn>
+                  ) : (
+                    <Btn variant="ghost" onClick={() => f.open("bill")}>
+                      Nova conta
+                    </Btn>
+                  )
                 }
               >
-                Contas e assinaturas aparecem aqui.
+                {selectedCategory ? "Troque ou limpe a categoria selecionada." : "Contas e assinaturas aparecem aqui."}
               </Empty>
             ) : (
               <ul className="divide-y divide-border">
-                {bills.slice(0, 8).map((b) => {
+                {visibleBills.slice(0, 8).map((b) => {
                   const paid = isBillPaid(b, month);
                   const discount = billDiscountInMonth(b, month);
                   const effective = billEffectiveAmount(b, month);
@@ -535,9 +635,11 @@ function Dashboard() {
           <CardBox
             title="Transferências e pessoas"
             sub={
-              s.transfersCount === 0
-                ? "Nenhuma transferência neste mês"
-                : `${s.transfersDone} de ${s.transfersCount} enviadas · Falta ${money(s.transfersPending)}`
+              visibleTransfers.length === 0
+                ? selectedCategory
+                  ? `Sem transferências em ${selectedCategory}`
+                  : "Nenhuma transferência neste mês"
+                : `${visibleTransfers.filter((t) => isTransferDone(t, month)).length} de ${visibleTransfers.length} enviadas · Falta ${money(s.transfersPending)}`
             }
             icon={<ArrowLeftRight className="h-4 w-4" />}
             action={
@@ -551,21 +653,27 @@ function Dashboard() {
               </button>
             }
           >
-            {transfers.length === 0 ? (
+            {visibleTransfers.length === 0 ? (
               <Empty
                 icon={<ArrowLeftRight className="h-5 w-5" />}
-                title="Sem transferências neste mês"
+                title={selectedCategory ? `Sem transferências em ${selectedCategory}` : "Sem transferências neste mês"}
                 action={
-                  <Btn variant="ghost" onClick={() => f.open("transfer")}>
-                    Registrar transferência
-                  </Btn>
+                  selectedCategory ? (
+                    <Btn variant="ghost" onClick={() => setSelectedCategory(null)}>
+                      Limpar filtro
+                    </Btn>
+                  ) : (
+                    <Btn variant="ghost" onClick={() => f.open("transfer")}>
+                      Registrar transferência
+                    </Btn>
+                  )
                 }
               >
                 Envios para pessoas aparecem aqui.
               </Empty>
             ) : (
               <ul className="divide-y divide-border">
-                {transfers.slice(0, 8).map((t) => {
+                {visibleTransfers.slice(0, 8).map((t) => {
                   const done = isTransferDone(t, month);
                   const discount = transferDiscountInMonth(t, month);
                   const effective = transferEffectiveAmount(t, month);
@@ -615,6 +723,8 @@ function Dashboard() {
               </ul>
             )}
           </CardBox>
+
+          <IncomeVsExpensesChart points={sixMonthPoints} hide={hide} currency={currency} rate={rate} />
         </div>
 
         <div className="space-y-4 lg:col-span-5">
@@ -652,7 +762,10 @@ function Dashboard() {
                         const invRefund = Number(c.invoiceRefundsByMonth?.[month] ?? 0);
                         const paid = isInvoicePaid(c, month, data);
                         const cardPurchases = data.purchases.filter(
-                          (p) => p.cardId === c.id && (p.recurring || purchaseGrossInMonth(p, month) > 0),
+                          (p) =>
+                            p.cardId === c.id &&
+                            (p.recurring || purchaseGrossInMonth(p, month) > 0) &&
+                            (!selectedCategory || p.category === selectedCategory),
                         );
 
                         return (
@@ -768,17 +881,50 @@ function Dashboard() {
             ) : (
               <div className="space-y-3">
                 {byCat.map((x) => (
-                  <div key={x.cat}>
+                  <button
+                    key={x.cat}
+                    type="button"
+                    onClick={() => setSelectedCategory(selectedCategory === x.cat ? null : x.cat)}
+                    className={`block w-full rounded-xl p-1.5 text-left transition ${
+                      selectedCategory === x.cat ? "bg-primary/10 ring-1 ring-primary/40" : "hover:bg-muted/40"
+                    }`}
+                  >
                     <div className="mb-1 flex justify-between text-[13px]">
                       <span className="truncate text-slate-200">{x.cat}</span>
                       <span className="tabular-nums text-slate-300">{money(x.total)}</span>
                     </div>
                     <Progress pct={(x.total / maxCat) * 100} />
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
           </CardBox>
+        </div>
+      </section>
+
+      <section className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="lg:col-span-5">
+          <WhereMoneyWentDonut
+            slices={categorySlices}
+            selectedCategory={selectedCategory}
+            onSelectCategory={setSelectedCategory}
+            hide={hide}
+            currency={currency}
+            rate={rate}
+          />
+        </div>
+        <div className="lg:col-span-4">
+          <BalanceOverTimeAreaCard points={balanceSeries} hide={hide} currency={currency} rate={rate} />
+        </div>
+        <div className="lg:col-span-3">
+          <CategoryRankingBars
+            slices={categorySlices}
+            selectedCategory={selectedCategory}
+            onSelectCategory={setSelectedCategory}
+            hide={hide}
+            currency={currency}
+            rate={rate}
+          />
         </div>
       </section>
 
