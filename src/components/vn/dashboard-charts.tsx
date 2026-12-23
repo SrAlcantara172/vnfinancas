@@ -1,7 +1,7 @@
-import { BarChart3, Sparkles } from "lucide-react";
+import { PieChart, Sparkles } from "lucide-react";
+import { useState } from "react";
 import { CardBox, Empty } from "@/components/vn/ui";
 import { formatMoney } from "@/lib/format-and-carry";
-import { shortMonthLabel } from "@/lib/vn-store";
 
 export const CATEGORY_PALETTE: Record<string, string> = {
   Moradia: "#38bdf8",
@@ -18,15 +18,6 @@ const FALLBACK_COLORS = ["#38bdf8", "#10b981", "#f59e0b", "#fb7185", "#a78bfa", 
 
 export function categoryColor(category: string, index = 0): string {
   return CATEGORY_PALETTE[category] ?? FALLBACK_COLORS[index % FALLBACK_COLORS.length]!;
-}
-
-export interface SixMonthBarPoint {
-  month: string;
-  income: number;
-  expenses: number;
-  isCurrent: boolean;
-  isProjected: boolean;
-  beforeStart: boolean;
 }
 
 export interface CategoryBreakdownItem {
@@ -49,151 +40,23 @@ function fmtMoney(
   });
 }
 
-function formatCategoryDelta(
+function formatDeltaCompact(
   item: CategoryBreakdownItem,
   opts: { hide: boolean; currency: "BRL" | "EUR"; rate: number },
 ) {
   const { hide, currency, rate } = opts;
   const diff = Math.round((item.total - item.prevTotal) * 100) / 100;
-  if (Math.abs(diff) < 0.01) {
-    return { text: "0,00 vs ant.", note: null as string | null, isAlert: false };
-  }
-
+  if (Math.abs(diff) < 0.01) return "0,00";
   const diffStr = fmtMoney(diff, { hide, currency, rate, showPlus: diff > 0 });
-  const isAlert = diff > 0 && item.prevTotal > 0 && diff / item.prevTotal >= 0.25;
   const minComparable = currency === "EUR" ? 20 : 100;
-
-  if (item.prevIsPartial || item.prevTotal < minComparable) {
-    return {
-      text: `${diffStr} vs ant.`,
-      note: item.prevIsPartial ? "mês anterior parcial" : "base pequena",
-      isAlert: false,
-    };
-  }
-
+  if (item.prevIsPartial || item.prevTotal < minComparable) return diffStr;
   const pct = Math.round((diff / item.prevTotal) * 100);
-  return {
-    text: `${diffStr} (${pct > 0 ? "+" : ""}${pct}%)`,
-    note: null as string | null,
-    isAlert,
-  };
+  return `${diffStr} (${pct > 0 ? "+" : ""}${pct}%)`;
 }
 
-export function IncomeVsExpensesChart({
-  points,
-  scopeLabel,
-  reconciledTotal,
-  hide,
-  currency,
-  rate,
-}: {
-  points: SixMonthBarPoint[];
-  scopeLabel: string;
-  reconciledTotal: number;
-  hide: boolean;
-  currency: "BRL" | "EUR";
-  rate: number;
-}) {
-  const activePoints = points.filter((p) => !p.beforeStart);
-  const hasAny = activePoints.some((p) => p.income > 0 || p.expenses > 0);
-  const maxVal = Math.max(1, ...activePoints.map((p) => Math.max(p.income, p.expenses)));
-
-  return (
-    <CardBox
-      title="Recebido × Gastos"
-      sub={`Inclui ${scopeLabel} · Total do mês: ${fmtMoney(reconciledTotal, { hide, currency, rate })}`}
-      icon={<BarChart3 className="h-4 w-4" />}
-    >
-      {!hasAny ? (
-        <Empty icon={<BarChart3 className="h-5 w-5" />} title="Sem dados a partir da data-base">
-          Meses anteriores à data-base não entram no comparativo.
-        </Empty>
-      ) : (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-4 text-[11.5px] text-slate-300">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-emerald-400" /> Recebido
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-amber-400" /> Gastos
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm border border-dashed border-slate-300 bg-slate-300/25" />
-              Projeção (proj.)
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-3 lg:grid-cols-6">
-            {points.map((p) => {
-              const incPct = p.beforeStart ? 0 : Math.round((p.income / maxVal) * 100);
-              const expPct = p.beforeStart ? 0 : Math.round((p.expenses / maxVal) * 100);
-              const label = `${shortMonthLabel(p.month)}${p.isProjected ? " (proj.)" : ""}`;
-              return (
-                <div
-                  key={p.month}
-                  className={`flex flex-col items-center rounded-xl border p-2 ${
-                    p.isCurrent
-                      ? "border-primary/50 bg-primary/10"
-                      : p.beforeStart
-                        ? "border-border/40 bg-muted/15 opacity-55"
-                        : "border-border/70 bg-muted/25"
-                  }`}
-                >
-                  <div className="mb-1.5 min-h-8 text-center leading-tight">
-                    {p.beforeStart ? (
-                      <span className="text-[10px] text-slate-400">fora da base</span>
-                    ) : p.isCurrent || p.isProjected ? (
-                      <>
-                        <p className="tabular-nums text-[10px] font-medium text-emerald-300">
-                          {fmtMoney(p.income, { hide, currency, rate })}
-                        </p>
-                        <p className="tabular-nums text-[10px] font-medium text-amber-300">
-                          {fmtMoney(p.expenses, { hide, currency, rate })}
-                        </p>
-                      </>
-                    ) : (
-                      <p className="tabular-nums text-[10px] text-slate-400">
-                        {fmtMoney(p.expenses, { hide, currency, rate })}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex h-28 w-full items-end justify-center gap-1.5">
-                    <div
-                      className={`w-3 rounded-t-md ${
-                        p.isProjected
-                          ? "border border-dashed border-emerald-300/80 bg-emerald-400/25"
-                          : "bg-emerald-400"
-                      }`}
-                      style={{ height: `${Math.max(p.beforeStart ? 0 : 4, incPct)}%` }}
-                    />
-                    <div
-                      className={`w-3 rounded-t-md ${
-                        p.isProjected
-                          ? "border border-dashed border-amber-300/80 bg-amber-400/25"
-                          : "bg-amber-400"
-                      }`}
-                      style={{ height: `${Math.max(p.beforeStart ? 0 : 4, expPct)}%` }}
-                    />
-                  </div>
-
-                  <span className="mt-2 max-w-full truncate text-[11px] tabular-nums text-slate-200">
-                    {label}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </CardBox>
-  );
-}
-
-export function CategoryExpensesCard({
+export function CategoryBarsCard({
   items,
   reconciledTotal,
-  realizedTotal,
   scopeLabel,
   selectedCategory,
   onSelectCategory,
@@ -203,7 +66,6 @@ export function CategoryExpensesCard({
 }: {
   items: CategoryBreakdownItem[];
   reconciledTotal: number;
-  realizedTotal: number;
   scopeLabel: string;
   selectedCategory: string | null;
   onSelectCategory: (category: string | null) => void;
@@ -211,88 +73,246 @@ export function CategoryExpensesCard({
   currency: "BRL" | "EUR";
   rate: number;
 }) {
-  const sumItems = items.reduce((a, x) => a + x.total, 0);
-  const diffFromPaid = Math.round((sumItems - realizedTotal) * 100) / 100;
+  const sumItems = items.reduce((acc, x) => acc + x.total, 0);
   const denom = Math.max(reconciledTotal, sumItems, 1);
-
-  const reconciliationNote =
-    Math.abs(diffFromPaid) < 0.01
-      ? `Soma das categorias bate com Pago/enviado (${fmtMoney(realizedTotal, { hide, currency, rate })})`
-      : `Soma das categorias ${fmtMoney(sumItems, { hide, currency, rate })} · Pago/enviado ${fmtMoney(realizedTotal, { hide, currency, rate })} (inclui pendentes/faturas do mês)`;
+  const maxBar = Math.max(1, ...items.map((x) => x.total));
 
   return (
     <CardBox
       title="Gastos por categoria"
-      sub={`Inclui ${scopeLabel} · ${reconciliationNote}`}
+      sub={`Inclui ${scopeLabel} · Total ${fmtMoney(reconciledTotal, { hide, currency, rate })}`}
       icon={<Sparkles className="h-4 w-4" />}
+      className="h-full"
       action={
         selectedCategory && (
           <button
             type="button"
             onClick={() => onSelectCategory(null)}
-            className="min-h-10 rounded-lg px-2.5 text-xs text-primary hover:bg-accent"
+            className="min-h-9 rounded-lg px-2 text-xs text-primary hover:bg-accent"
           >
-            Limpar filtro
+            Limpar
           </button>
         )
       }
     >
       {items.length === 0 ? (
         <Empty icon={<Sparkles className="h-5 w-5" />} title="Sem gastos no mês">
-          As categorias aparecem assim que houver lançamentos.
+          As categorias aparecem quando houver lançamentos.
         </Empty>
       ) : (
-        <div className="space-y-3">
+        <ul className="divide-y divide-border/60">
           {items.map((item) => {
             const pct = Math.round((item.total / denom) * 100);
-            const delta = formatCategoryDelta(item, { hide, currency, rate });
+            const barPct = Math.max(4, Math.round((item.total / maxBar) * 100));
             const isSelected = selectedCategory === item.category;
             return (
-              <button
-                key={item.category}
-                type="button"
-                onClick={() => onSelectCategory(isSelected ? null : item.category)}
-                className={`block w-full rounded-xl border p-2.5 text-left transition ${
-                  isSelected
-                    ? "border-primary/60 bg-primary/10"
-                    : "border-border/60 bg-muted/20 hover:bg-muted/45"
-                }`}
-              >
-                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[13px]">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: item.color }}
-                    />
-                    <span className="truncate font-medium text-slate-100">{item.category}</span>
-                    <span className="tabular-nums text-[11.5px] text-slate-400">{pct}%</span>
-                  </span>
-                  <span className="flex flex-wrap items-center gap-2 tabular-nums">
-                    <span
-                      className={`text-[11.5px] ${
-                        delta.isAlert ? "font-medium text-destructive" : "text-slate-300"
-                      }`}
-                    >
-                      {delta.text}
-                    </span>
-                    <span className="font-semibold text-foreground">
-                      {fmtMoney(item.total, { hide, currency, rate })}
-                    </span>
-                  </span>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${Math.max(2, Math.min(100, (item.total / Math.max(1, items[0]!.total)) * 100))}%`,
-                      backgroundColor: item.color,
-                    }}
+              <li key={item.category}>
+                <button
+                  type="button"
+                  onClick={() => onSelectCategory(isSelected ? null : item.category)}
+                  className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-[13px] transition ${
+                    isSelected ? "bg-primary/15 ring-1 ring-primary/50" : "hover:bg-muted/50"
+                  }`}
+                >
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: item.color }}
                   />
-                </div>
-                {delta.note && <p className="mt-1 text-[11px] text-slate-400">{delta.note}</p>}
-              </button>
+                  <span className="w-28 shrink-0 truncate font-medium text-slate-100">
+                    {item.category}
+                  </span>
+                  <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full"
+                      style={{ width: `${barPct}%`, backgroundColor: item.color }}
+                    />
+                  </div>
+                  <span className="w-10 shrink-0 text-right tabular-nums text-[11.5px] text-slate-400">
+                    {pct}%
+                  </span>
+                  <span className="shrink-0 text-right tabular-nums font-semibold text-foreground">
+                    {fmtMoney(item.total, { hide, currency, rate })}
+                  </span>
+                  <span className="hidden shrink-0 tabular-nums text-[11px] text-slate-400 sm:inline">
+                    {formatDeltaCompact(item, { hide, currency, rate })}
+                  </span>
+                </button>
+              </li>
             );
           })}
+        </ul>
+      )}
+    </CardBox>
+  );
+}
+
+export function WhereMoneyWentDonutCard({
+  items,
+  reconciledTotal,
+  scopeLabel,
+  selectedCategory,
+  onSelectCategory,
+  hide,
+  currency,
+  rate,
+}: {
+  items: CategoryBreakdownItem[];
+  reconciledTotal: number;
+  scopeLabel: string;
+  selectedCategory: string | null;
+  onSelectCategory: (category: string | null) => void;
+  hide: boolean;
+  currency: "BRL" | "EUR";
+  rate: number;
+}) {
+  const [hovered, setHovered] = useState<CategoryBreakdownItem | null>(null);
+  const sumItems = items.reduce((acc, x) => acc + x.total, 0);
+  const denom = Math.max(reconciledTotal, sumItems, 1);
+
+  const activeItem =
+    hovered ?? (selectedCategory ? items.find((i) => i.category === selectedCategory) ?? null : null);
+
+  const radius = 52;
+  const circumference = 2 * Math.PI * radius;
+  let offsetAcc = 0;
+
+  return (
+    <CardBox
+      title="Para onde foi o dinheiro"
+      sub={`Inclui ${scopeLabel} · Total ${fmtMoney(reconciledTotal, { hide, currency, rate })}`}
+      icon={<PieChart className="h-4 w-4" />}
+      className="h-full"
+      action={
+        selectedCategory && (
+          <button
+            type="button"
+            onClick={() => onSelectCategory(null)}
+            className="min-h-9 rounded-lg px-2 text-xs text-primary hover:bg-accent"
+          >
+            Limpar
+          </button>
+        )
+      }
+    >
+      {items.length === 0 || sumItems <= 0 ? (
+        <Empty icon={<PieChart className="h-5 w-5" />} title="Sem gastos categorizados">
+          As fatias aparecem quando houver lançamentos.
+        </Empty>
+      ) : (
+        <div className="flex h-full flex-col justify-between gap-4">
+          <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center">
+            <div className="relative h-40 w-40 shrink-0">
+              <svg
+                viewBox="0 0 140 140"
+                className="h-full w-full -rotate-90"
+                role="img"
+                aria-label="Rosca de gastos por categoria"
+                onMouseLeave={() => setHovered(null)}
+              >
+                <circle
+                  cx="70"
+                  cy="70"
+                  r={radius}
+                  fill="none"
+                  stroke="rgba(148,163,184,0.18)"
+                  strokeWidth="16"
+                />
+                {items.map((item) => {
+                  const dash = (item.total / denom) * circumference;
+                  const dashOffset = -offsetAcc;
+                  offsetAcc += dash;
+                  const isSelected = selectedCategory === item.category;
+                  const isDimmed = selectedCategory && !isSelected;
+                  return (
+                    <circle
+                      key={item.category}
+                      cx="70"
+                      cy="70"
+                      r={radius}
+                      fill="none"
+                      stroke={item.color}
+                      strokeWidth={isSelected || hovered?.category === item.category ? 19 : 16}
+                      strokeDasharray={`${dash} ${circumference}`}
+                      strokeDashoffset={dashOffset}
+                      opacity={isDimmed ? 0.3 : 1}
+                      className="cursor-pointer transition-all"
+                      onMouseEnter={() => setHovered(item)}
+                      onFocus={() => setHovered(item)}
+                      onClick={() => {
+                        setHovered(item);
+                        onSelectCategory(isSelected ? null : item.category);
+                      }}
+                    />
+                  );
+                })}
+              </svg>
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
+                <span className="text-[10.5px] text-slate-400">
+                  {activeItem ? activeItem.category : "Total"}
+                </span>
+                <span className="tabular-nums text-xs font-semibold text-foreground">
+                  {fmtMoney(activeItem ? activeItem.total : reconciledTotal, { hide, currency, rate })}
+                </span>
+                {activeItem && (
+                  <span className="tabular-nums text-[10.5px] text-slate-300">
+                    {Math.round((activeItem.total / denom) * 100)}%
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <ul className="grid w-full flex-1 grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {items.map((item) => {
+                const pct = Math.round((item.total / denom) * 100);
+                const isSelected = selectedCategory === item.category;
+                return (
+                  <li key={item.category}>
+                    <button
+                      type="button"
+                      onMouseEnter={() => setHovered(item)}
+                      onMouseLeave={() => setHovered(null)}
+                      onClick={() => {
+                        setHovered(item);
+                        onSelectCategory(isSelected ? null : item.category);
+                      }}
+                      className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-xs transition ${
+                        isSelected ? "bg-primary/15 ring-1 ring-primary/50" : "hover:bg-muted/60"
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: item.color }}
+                        />
+                        <span className="truncate text-slate-200">{item.category}</span>
+                      </span>
+                      <span className="shrink-0 tabular-nums text-slate-300">{pct}%</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          <div className="rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs text-slate-300">
+            {activeItem ? (
+              <span className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 font-medium text-foreground">
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: activeItem.color }}
+                  />
+                  {activeItem.category}
+                </span>
+                <span className="tabular-nums">
+                  {fmtMoney(activeItem.total, { hide, currency, rate })} ·{" "}
+                  {Math.round((activeItem.total / denom) * 100)}%
+                </span>
+              </span>
+            ) : (
+              <span>Passe o mouse ou toque em uma fatia/categoria para ver valor e percentual.</span>
+            )}
+          </div>
         </div>
       )}
     </CardBox>

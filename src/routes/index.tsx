@@ -2,19 +2,21 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   ArrowLeftRight,
   Check,
+  ChevronDown,
+  ChevronUp,
   CreditCard,
   Landmark,
   Plus,
   Receipt,
+  SlidersHorizontal,
   Wallet,
 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
-  CategoryExpensesCard,
+  CategoryBarsCard,
   categoryColor,
-  IncomeVsExpensesChart,
+  WhereMoneyWentDonutCard,
   type CategoryBreakdownItem,
-  type SixMonthBarPoint,
 } from "@/components/vn/dashboard-charts";
 import { MonthBar, Shell, useForm } from "@/components/vn/shell";
 import {
@@ -163,6 +165,7 @@ function Dashboard() {
 
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [showAllCards, setShowAllCards] = useState(false);
+  const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
   const [adjustments, setAdjustments] = useState<Record<string, MonthBalanceAdjustment>>(() =>
     loadBalanceAdjustments(),
   );
@@ -253,21 +256,6 @@ function Dashboard() {
       .sort((a, b) => b.total - a.total);
   }, [data, bills, transfers, month, anchor.startMonth]);
 
-  const sixMonthPoints: SixMonthBarPoint[] = useMemo(() => {
-    return [-4, -3, -2, -1, 0, 1].map((offset) => {
-      const m = addMonths(month, offset);
-      const ms = summary(data, m);
-      return {
-        month: m,
-        income: ms.income,
-        expenses: ms.billsTotal + ms.cards + ms.transfersTotal,
-        isCurrent: offset === 0,
-        isProjected: offset > 0,
-        beforeStart: m < anchor.startMonth,
-      };
-    });
-  }, [data, month, anchor.startMonth]);
-
   function openCarryModal() {
     const current = carry.manualAdjustment ? carry.manualAdjustment.manualOpeningBalance : carry.autoOpeningBalance;
     setOpeningInput(String(fromBrl(current)));
@@ -354,7 +342,7 @@ function Dashboard() {
 
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="truncate text-2xl font-semibold tracking-tight">Visão geral</h1>
           <p className="text-[13.5px] text-slate-300">
@@ -376,23 +364,35 @@ function Dashboard() {
         </div>
       </div>
 
-      {/* 1. Topo único */}
-      <section className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        <Kpi
-          label="Saldo que veio do mês passado"
-          value={money(carry.openingBalance, carry.openingBalance > 0)}
-          hint={
-            carry.beforeStartMonth
-              ? `Antes da base (${monthLabel(carry.startMonth)})`
-              : carry.manualAdjustment
-                ? `Ajuste manual (${carry.manualAdjustment.note})`
-                : carry.isStartMonth
-                  ? "Saldo inicial da base"
-                  : "Encadeado do mês anterior"
-          }
-          tone={openingTone}
-          icon={<Landmark className="h-4 w-4" />}
-        />
+      {/* 1. Topo em uma linha com botão discreto junto ao KPI */}
+      <section className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="relative">
+          <Kpi
+            label="Saldo que veio do mês passado"
+            value={money(carry.openingBalance, carry.openingBalance > 0)}
+            hint={
+              carry.beforeStartMonth
+                ? `Antes da base (${monthLabel(carry.startMonth)})`
+                : carry.manualAdjustment
+                  ? `Ajuste manual (${carry.manualAdjustment.note})`
+                  : carry.isStartMonth
+                    ? "Saldo inicial da base"
+                    : "Encadeado do mês anterior"
+            }
+            tone={openingTone}
+            icon={<Landmark className="h-4 w-4" />}
+          />
+          <button
+            type="button"
+            onClick={openCarryModal}
+            title="Ajustar saldo anterior"
+            aria-label="Ajustar saldo anterior"
+            className="absolute right-3 top-3 inline-flex h-7 items-center gap-1 rounded-md border border-border/70 bg-muted/70 px-2 text-[11px] text-slate-300 hover:bg-accent hover:text-foreground"
+          >
+            <SlidersHorizontal className="h-3 w-3" />
+            Ajustar
+          </button>
+        </div>
         <Kpi
           label="Rendas"
           value={money(s.income)}
@@ -402,7 +402,7 @@ function Dashboard() {
         <Kpi
           label="Pago/enviado"
           value={money(carry.realizedOut)}
-          hint={`Total previsto: ${money(reconciledExpenses)}`}
+          hint={`Previsto: ${money(reconciledExpenses)}`}
           icon={<Receipt className="h-4 w-4" />}
         />
         <Kpi
@@ -415,36 +415,27 @@ function Dashboard() {
         <Kpi
           label="Saldo livre atual"
           value={money(carry.currentFreeBalance)}
-          hint={
-            hasPending
-              ? "Sem metas, reserva e benefício"
-              : "Sem pendências · sem duplicar projetado"
-          }
+          hint="Sem metas, reserva e benefício"
           tone={currentTone}
           icon={<Landmark className="h-4 w-4" />}
         />
       </section>
 
-      <div className="mb-6 flex justify-end">
-        <Btn variant="ghost" onClick={openCarryModal}>
-          Ajustar saldo anterior
-        </Btn>
-      </div>
-
-      {/* 2. Seção Gráficos: 2 cards lado a lado */}
-      <section aria-label="Gráficos" className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <IncomeVsExpensesChart
-          points={sixMonthPoints}
-          scopeLabel={SCOPE_LABEL}
+      {/* 2. Fileira de gráficos alinhada (mesma altura) */}
+      <section aria-label="Gráficos" className="mb-5 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+        <CategoryBarsCard
+          items={categoryItems}
           reconciledTotal={reconciledExpenses}
+          scopeLabel={SCOPE_LABEL}
+          selectedCategory={selectedCategory}
+          onSelectCategory={setSelectedCategory}
           hide={hide}
           currency={currency}
           rate={rate}
         />
-        <CategoryExpensesCard
+        <WhereMoneyWentDonutCard
           items={categoryItems}
           reconciledTotal={reconciledExpenses}
-          realizedTotal={carry.realizedOut}
           scopeLabel={SCOPE_LABEL}
           selectedCategory={selectedCategory}
           onSelectCategory={setSelectedCategory}
@@ -454,9 +445,9 @@ function Dashboard() {
         />
       </section>
 
-      {/* 3. Listas: Contas, Transferências, Cartões (colapsado com "ver todos") */}
-      <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="space-y-4 lg:col-span-7">
+      {/* 3. Colunas equilibradas: Contas + Cartões | Transferências + Rendas */}
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="space-y-4">
           <CardBox
             title="Contas"
             sub={
@@ -466,7 +457,7 @@ function Dashboard() {
             }
             icon={<Receipt className="h-4 w-4" />}
             action={
-              <Link to="/contas" className="inline-flex min-h-11 items-center px-2.5 text-[13px] text-primary hover:underline">
+              <Link to="/contas" className="inline-flex min-h-10 items-center px-2 text-[13px] text-primary hover:underline">
                 Ver todas
               </Link>
             }
@@ -491,7 +482,7 @@ function Dashboard() {
               </Empty>
             ) : (
               <ul className="divide-y divide-border">
-                {visibleBills.slice(0, 8).map((b) => {
+                {visibleBills.slice(0, 6).map((b) => {
                   const paid = isBillPaid(b, month);
                   const discount = billDiscountInMonth(b, month);
                   const effective = billEffectiveAmount(b, month);
@@ -527,7 +518,7 @@ function Dashboard() {
                           type="button"
                           onClick={() => actions.toggleBillPaid(b.id, month)}
                           aria-label={paid ? `Desmarcar ${b.desc}` : `Marcar ${b.desc} como paga`}
-                          className={`grid h-11 w-11 place-items-center rounded-xl border ${
+                          className={`grid h-10 w-10 place-items-center rounded-xl border ${
                             paid ? "border-success/40 bg-success/15 text-success" : "border-border text-slate-300 hover:bg-accent"
                           }`}
                         >
@@ -554,100 +545,6 @@ function Dashboard() {
           </CardBox>
 
           <CardBox
-            title="Transferências"
-            sub={
-              visibleTransfers.length === 0
-                ? selectedCategory
-                  ? `Sem transferências em ${selectedCategory}`
-                  : "Nenhuma transferência neste mês"
-                : `${visibleTransfers.filter((t) => isTransferDone(t, month)).length} de ${visibleTransfers.length} enviadas · Falta ${money(s.transfersPending)}`
-            }
-            icon={<ArrowLeftRight className="h-4 w-4" />}
-            action={
-              <button
-                type="button"
-                onClick={() => f.open("transfer")}
-                className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2.5 text-[13px] text-primary hover:bg-accent"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Registrar
-              </button>
-            }
-          >
-            {visibleTransfers.length === 0 ? (
-              <Empty
-                icon={<ArrowLeftRight className="h-5 w-5" />}
-                title={selectedCategory ? `Sem transferências em ${selectedCategory}` : "Sem transferências neste mês"}
-                action={
-                  selectedCategory ? (
-                    <Btn variant="ghost" onClick={() => setSelectedCategory(null)}>
-                      Limpar filtro
-                    </Btn>
-                  ) : (
-                    <Btn variant="ghost" onClick={() => f.open("transfer")}>
-                      Registrar transferência
-                    </Btn>
-                  )
-                }
-              >
-                Envios para pessoas aparecem aqui.
-              </Empty>
-            ) : (
-              <ul className="divide-y divide-border">
-                {visibleTransfers.slice(0, 8).map((t) => {
-                  const done = isTransferDone(t, month);
-                  const discount = transferDiscountInMonth(t, month);
-                  const effective = transferEffectiveAmount(t, month);
-                  const num = transferInstallmentNum(t, month);
-                  const recurring = isRecurringTransfer(t);
-                  return (
-                    <li key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <p className="truncate font-medium">{t.person}</p>
-                          {done && <PaidBadge label="Enviada" />}
-                        </div>
-                        <p className="truncate text-[12px] text-slate-400">
-                          {t.desc || "Transferência"} · {t.category || "Outros"}
-                          {recurring ? ` · Mensal (${num}ª)` : ""}
-                          {discount > 0 && ` · Abatimento ${money(discount)}`}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="tabular-nums mr-1 font-medium">{money(effective)}</span>
-                        <button
-                          type="button"
-                          onClick={() => actions.toggleTransferDone(t.id, month)}
-                          aria-label={done ? `Desmarcar ${t.person}` : `Marcar ${t.person} como enviada`}
-                          className={`grid h-11 w-11 place-items-center rounded-xl border ${
-                            done ? "border-success/40 bg-success/15 text-success" : "border-border text-slate-300 hover:bg-accent"
-                          }`}
-                        >
-                          <Check className="h-4 w-4" />
-                        </button>
-                        <RowActionsMenu
-                          items={[
-                            {
-                              label: discount > 0 ? "Editar abatimento" : "Abater valor",
-                              onClick: () => openTransferDiscount(t),
-                            },
-                            {
-                              label: done ? "Marcar como pendente" : "Marcar como enviada",
-                              onClick: () => actions.toggleTransferDone(t.id, month),
-                            },
-                          ]}
-                        />
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </CardBox>
-        </div>
-
-        <div className="space-y-4 lg:col-span-5">
-          <CardBox
             title="Cartões"
             sub={totalLimit > 0 ? `Crédito usado: ${money(totalUsed)} de ${money(totalLimit)}` : "Não conta metas, reserva e benefício"}
             icon={<CreditCard className="h-4 w-4" />}
@@ -657,13 +554,13 @@ function Dashboard() {
                   <button
                     type="button"
                     onClick={() => setShowAllCards((v) => !v)}
-                    className="inline-flex min-h-11 items-center px-2 text-[13px] text-slate-300 hover:text-foreground"
+                    className="inline-flex min-h-10 items-center px-2 text-[13px] text-slate-300 hover:text-foreground"
                   >
-                    {showAllCards ? "Recolher" : `Ver todos (${creditCards.length})`}
+                    {showAllCards ? "Recolher" : "Ver todos"}
                   </button>
                 )}
-                <Link to="/cartoes" className="inline-flex min-h-11 items-center px-2 text-[13px] text-primary hover:underline">
-                  Gerenciar
+                <Link to="/cartoes" className="inline-flex min-h-10 items-center px-2 text-[13px] text-primary hover:underline">
+                  Ver todas
                 </Link>
               </div>
             }
@@ -681,7 +578,7 @@ function Dashboard() {
                 Adicione cartões ou benefícios.
               </Empty>
             ) : (
-              <div className="space-y-4">
+              <div className="space-y-3">
                 {creditCards.length > 0 && (
                   <>
                     <CardLimitBar usedLabel={money(totalUsed)} limitLabel={money(totalLimit)} pct={limitPct} />
@@ -691,6 +588,7 @@ function Dashboard() {
                         const pending = invoicePending(data, c.id, month);
                         const invRefund = Number(c.invoiceRefundsByMonth?.[month] ?? 0);
                         const paid = isInvoicePaid(c, month, data);
+                        const isExpanded = Boolean(expandedCards[c.id]);
                         const cardPurchases = data.purchases.filter(
                           (p) =>
                             p.cardId === c.id &&
@@ -707,6 +605,19 @@ function Dashboard() {
                               </div>
                               <div className="flex shrink-0 items-center gap-1.5">
                                 <span className="tabular-nums font-semibold text-warning">{money(inv)}</span>
+                                {cardPurchases.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedCards((prev) => ({ ...prev, [c.id]: !prev[c.id] }))
+                                    }
+                                    aria-label={isExpanded ? `Ocultar compras de ${c.name}` : `Ver compras de ${c.name}`}
+                                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-border/70 px-2 text-[11.5px] text-slate-300 hover:bg-accent"
+                                  >
+                                    <span>{cardPurchases.length}</span>
+                                    {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                                  </button>
+                                )}
                                 <RowActionsMenu
                                   items={[
                                     { label: paid ? "Reabrir fatura" : "Marcar fatura paga", onClick: () => actions.toggleInvoicePaid(c.id, month) },
@@ -719,7 +630,7 @@ function Dashboard() {
                               Fechamento dia {c.closingDay ?? 28} · Vence dia {c.dueDay}
                               {!paid && pending > 0 && ` · Falta ${money(pending)}`}
                             </p>
-                            {cardPurchases.length > 0 && (
+                            {isExpanded && cardPurchases.length > 0 && (
                               <ul className="mt-2.5 space-y-1.5 border-t border-border/60 pt-2">
                                 {cardPurchases.map((p) => {
                                   const checked = isPurchasePaid(p, month);
@@ -732,7 +643,7 @@ function Dashboard() {
                                       <button
                                         type="button"
                                         onClick={() => actions.togglePurchasePaid(p.id, month)}
-                                        className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg px-1 text-left hover:bg-accent/60"
+                                        className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-1 text-left hover:bg-accent/60"
                                       >
                                         <span
                                           className={`grid h-5 w-5 shrink-0 place-items-center rounded border ${
@@ -802,6 +713,100 @@ function Dashboard() {
               </div>
             )}
           </CardBox>
+        </div>
+
+        <div className="space-y-4">
+          <CardBox
+            title="Transferências"
+            sub={
+              visibleTransfers.length === 0
+                ? selectedCategory
+                  ? `Sem transferências em ${selectedCategory}`
+                  : "Nenhuma transferência neste mês"
+                : `${visibleTransfers.filter((t) => isTransferDone(t, month)).length} de ${visibleTransfers.length} enviadas · Falta ${money(s.transfersPending)}`
+            }
+            icon={<ArrowLeftRight className="h-4 w-4" />}
+            action={
+              <button
+                type="button"
+                onClick={() => f.open("transfer")}
+                className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-[13px] text-primary hover:bg-accent"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Registrar
+              </button>
+            }
+          >
+            {visibleTransfers.length === 0 ? (
+              <Empty
+                icon={<ArrowLeftRight className="h-5 w-5" />}
+                title={selectedCategory ? `Sem transferências em ${selectedCategory}` : "Sem transferências neste mês"}
+                action={
+                  selectedCategory ? (
+                    <Btn variant="ghost" onClick={() => setSelectedCategory(null)}>
+                      Limpar filtro
+                    </Btn>
+                  ) : (
+                    <Btn variant="ghost" onClick={() => f.open("transfer")}>
+                      Registrar transferência
+                    </Btn>
+                  )
+                }
+              >
+                Envios para pessoas aparecem aqui.
+              </Empty>
+            ) : (
+              <ul className="divide-y divide-border">
+                {visibleTransfers.slice(0, 6).map((t) => {
+                  const done = isTransferDone(t, month);
+                  const discount = transferDiscountInMonth(t, month);
+                  const effective = transferEffectiveAmount(t, month);
+                  const num = transferInstallmentNum(t, month);
+                  const recurring = isRecurringTransfer(t);
+                  return (
+                    <li key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <p className="truncate font-medium">{t.person}</p>
+                          {done && <PaidBadge label="Enviada" />}
+                        </div>
+                        <p className="truncate text-[12px] text-slate-400">
+                          {t.desc || "Transferência"} · {t.category || "Outros"}
+                          {recurring ? ` · Mensal (${num}ª)` : ""}
+                          {discount > 0 && ` · Abatimento ${money(discount)}`}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="tabular-nums mr-1 font-medium">{money(effective)}</span>
+                        <button
+                          type="button"
+                          onClick={() => actions.toggleTransferDone(t.id, month)}
+                          aria-label={done ? `Desmarcar ${t.person}` : `Marcar ${t.person} como enviada`}
+                          className={`grid h-10 w-10 place-items-center rounded-xl border ${
+                            done ? "border-success/40 bg-success/15 text-success" : "border-border text-slate-300 hover:bg-accent"
+                          }`}
+                        >
+                          <Check className="h-4 w-4" />
+                        </button>
+                        <RowActionsMenu
+                          items={[
+                            {
+                              label: discount > 0 ? "Editar abatimento" : "Abater valor",
+                              onClick: () => openTransferDiscount(t),
+                            },
+                            {
+                              label: done ? "Marcar como pendente" : "Marcar como enviada",
+                              onClick: () => actions.toggleTransferDone(t.id, month),
+                            },
+                          ]}
+                        />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </CardBox>
 
           <CardBox
             title="Rendas"
@@ -811,7 +816,7 @@ function Dashboard() {
               <button
                 type="button"
                 onClick={() => f.open("income")}
-                className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2.5 text-[13px] text-primary hover:bg-accent"
+                className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-[13px] text-primary hover:bg-accent"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Adicionar
